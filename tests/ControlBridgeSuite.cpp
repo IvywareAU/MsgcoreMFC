@@ -54,6 +54,7 @@
 #include "../CListBox_Ext.h"
 #include "../CTreeCtrl_Ext.h"
 #include "../CTabCtrl_Ext.h"
+#include "../CRangeCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -2693,6 +2694,220 @@ static void LongText_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// The range pairs: CSliderCtrl, CSpinButtonCtrl, CScrollBar (CRangeCtrl_Ext)
+// ---------------------------------------------------------------------------
+
+// Lower, Upper, Pos, then Page and Line (slider), Base (spin) or Page (bar)
+typedef std::vector<int> RangeState;
+static RangeState RangeSnapshot ( CSliderCtrl& o )
+{ return { o.GetRangeMin(), o.GetRangeMax(), o.GetPos(), o.GetPageSize(), o.GetLineSize() }; }
+static RangeState RangeSnapshot ( CSpinButtonCtrl& o )
+{
+    int nLower = 0, nUpper = 0;
+    o.GetRange32 ( nLower, nUpper );
+    return { nLower, nUpper, o.GetPos32(), (int)o.GetBase() };
+}
+static RangeState RangeSnapshot ( CScrollBar& o )
+{
+    SCROLLINFO i = { sizeof(i) };
+    o.GetScrollInfo ( &i );
+    return { i.nMin, i.nMax, i.nPos, (int)i.nPage, ( o.GetStyle() & WS_VISIBLE ) ? 1 : 0 };
+}
+static void SetRange ( CSliderCtrl& o, int nLower, int nUpper, int nPos )
+{ o.SetRangeMin ( nLower ); o.SetRangeMax ( nUpper ); o.SetPageSize ( 7 ); o.SetLineSize ( 3 ); o.SetPos ( nPos ); }
+static void SetRange ( CSpinButtonCtrl& o, int nLower, int nUpper, int nPos )
+{ o.SetRange32 ( nLower, nUpper ); o.SetBase ( nLower < 0 && nUpper >= 0 ? 10 : 16 ); o.SetPos32 ( nPos ); }
+static void SetRange ( CScrollBar& o, int nLower, int nUpper, int nPos )
+{
+    SCROLLINFO i = { sizeof(i), SIF_ALL, nLower, nUpper, 7, nPos, 0 };
+    o.SetScrollInfo ( &i );
+}
+static bool MakeRange ( CSliderCtrl& o, CWnd *pParent, UINT nID )
+{ return o.Create ( WS_CHILD | WS_VISIBLE, CRect(0, 0, 200, 30), pParent, nID ) != FALSE; }
+static bool MakeRange ( CSpinButtonCtrl& o, CWnd *pParent, UINT nID )
+{ return o.Create ( WS_CHILD | WS_VISIBLE, CRect(0, 0, 20, 30), pParent, nID ) != FALSE; }
+static bool MakeRange ( CScrollBar& o, CWnd *pParent, UINT nID )
+{ return o.Create ( WS_CHILD | WS_VISIBLE | SBS_HORZ, CRect(0, 0, 200, 20), pParent, nID ) != FALSE; }
+static BOOL SaveRange ( CSliderCtrl& o, P3PmsgItem& b )           { return CSliderCtrl_Serialise ( o, b ); }
+static BOOL SaveRange ( CSpinButtonCtrl& o, P3PmsgItem& b )       { return CSpinButtonCtrl_Serialise ( o, b ); }
+static BOOL SaveRange ( CScrollBar& o, P3PmsgItem& b )            { return CScrollBar_Serialise ( o, b ); }
+static BOOL LoadRange ( CSliderCtrl& o, const P3PmsgItem& b )     { return CSliderCtrl_Deserialise ( o, b ); }
+static BOOL LoadRange ( CSpinButtonCtrl& o, const P3PmsgItem& b ) { return CSpinButtonCtrl_Deserialise ( o, b ); }
+static BOOL LoadRange ( CScrollBar& o, const P3PmsgItem& b )      { return CScrollBar_Deserialise ( o, b ); }
+
+// Counts every scroll message and notification
+class RangeParent : public CWnd
+{
+public:
+    int m_nTold = 0;
+protected:
+    virtual LRESULT WindowProc ( UINT nMsg, WPARAM wParam, LPARAM lParam ) override
+    {
+        if ( nMsg == WM_HSCROLL || nMsg == WM_VSCROLL ||
+             ( nMsg == WM_NOTIFY && reinterpret_cast<NMHDR *>( lParam )->code == UDN_DELTAPOS ) )
+          ++m_nTold;
+        return CWnd::WindowProc ( nMsg, wParam, lParam );
+    }
+};
+
+// The five standard tests, the same for the three controls
+template <class TCtrl>
+static void RangeStandard ( const RangeState& oDefault )
+{
+    ControlHost oHost;
+    RangeParent oParent;
+    TCtrl       oFrom, oTo;
+    TF_CHECK(oParent.CreateEx ( 0, AfxRegisterWndClass(0), _T(""), WS_CHILD, CRect(0, 0, 300, 300)
+                              , oHost.Parent(), 2200 ) != FALSE);
+    TF_CHECK(MakeRange(oFrom, oHost.Parent(), 2201) && MakeRange(oTo, &oParent, 2202));
+
+    // Round trip and replace: each range lies wholly clear of the one before,
+    // above or below, so a setter that clips to the old range shows. Past 16
+    // bits too, where the old messages stop
+    P3PmsgItem oBody ( L"Range", P3PmsgData() );
+    static const int aRange[][3] = { { -50, 250, 120 }, { 100000, 900000, 654321 }, { -900000, -100000, -654321 }, { 5, 5 + 6, 5 } };
+    for ( const auto& r : aRange )
+    {
+      SetRange ( oFrom, r[0], r[1], r[2] );
+      TF_CHECK_EQ(RangeSnapshot(oFrom)[2], r[2]);                  // the fill took
+      TF_CHECK(SaveRange(oFrom, oBody));
+      TF_CHECK(LoadRange(oTo, oBody));
+      TF_CHECK(RangeSnapshot(oTo) == RangeSnapshot(oFrom));
+      TF_CHECK_EQ(RangeSnapshot(oTo)[0], r[0]);
+      TF_CHECK_EQ(RangeSnapshot(oTo)[1], r[1]);
+      TF_CHECK_EQ(RangeSnapshot(oTo)[2], r[2]);
+      TF_CHECK_EQ(RangeSnapshot(oTo)[3], RangeSnapshot(oFrom)[3]);
+    }
+    // Idempotence
+    const RangeState oOnce = RangeSnapshot ( oTo );
+    TF_CHECK(LoadRange(oTo, oBody) && RangeSnapshot(oTo) == oOnce);
+
+    // Rejection
+    SetRange ( oFrom, 10, 90, 40 );
+    SetRange ( oTo, 0, 50, 20 );
+    const RangeState oKept = RangeSnapshot ( oTo );
+    auto Refused = [&]( LPCWSTR lpszName, const P3PmsgData& oValue )
+    {
+        P3PmsgItem b ( L"Range", P3PmsgData() );
+        SaveRange ( oFrom, b );
+        b.r_Attr().DeclareItem ( lpszName, oValue, true );
+        return !LoadRange ( oTo, b ) && RangeSnapshot ( oTo ) == oKept;
+    };
+    TF_CHECK(Refused(L"v",     P3PmsgData((INT32)2)));
+    TF_CHECK(Refused(L"v",     P3PmsgData((INT32)0)));
+    TF_CHECK(Refused(L"Pos",   P3PmsgData((INT32)91)));
+    TF_CHECK(Refused(L"Pos",   P3PmsgData((INT32)9)));
+    TF_CHECK(Refused(L"Pos",   P3PmsgData(L"40")));
+    TF_CHECK(Refused(L"Upper", P3PmsgData((INT64)1 << 40)));
+    TF_CHECK(Refused(L"Lower", P3PmsgData(2.5)));
+
+    // Input untouched, an empty body gives the defaults, the parent is told nothing
+    const std::string strBefore = BodyImage ( oBody );
+    TF_CHECK(LoadRange(oTo, oBody));
+    TF_CHECK_EQ(BodyImage(oBody), strBefore);
+    P3PmsgItem oBare ( L"Range", P3PmsgData() );
+    const std::string strBare = BodyImage ( oBare );
+    TF_CHECK(LoadRange(oTo, oBare));
+    TF_CHECK(RangeSnapshot(oTo) == oDefault);
+    TF_CHECK_EQ(BodyImage(oBare), strBare);
+    TF_CHECK(!oBare.IsAttributed() && !oBare.IsDescendant());
+    TF_CHECK_EQ(oParent.m_nTold, 0);
+}
+
+static void RangePair_Cases()
+{
+    TF_CASE("slider pair: the five standard tests")
+    {
+        RangeStandard<CSliderCtrl> ( { 0, 100, 0, 20, 1 } );
+    }
+    TF_CASE("spin button pair: the five standard tests")
+    {
+        RangeStandard<CSpinButtonCtrl> ( { 0, 100, 0, 10 } );
+    }
+    TF_CASE("scroll bar pair: the five standard tests")
+    {
+        RangeStandard<CScrollBar> ( { 0, 100, 0, 0, 1 } );         // 1: still visible
+    }
+
+    TF_CASE("range pairs: what each control can and cannot show")
+    {
+        ControlHost     oHost;
+        CSliderCtrl     oSlider;
+        CSpinButtonCtrl oSpin;
+        CScrollBar      oBar;
+        TF_CHECK(MakeRange(oSlider, oHost.Parent(), 2211) && MakeRange(oSpin, oHost.Parent(), 2212)
+              && MakeRange(oBar, oHost.Parent(), 2213));
+        auto Body = []( std::initializer_list<std::pair<LPCWSTR, int>> vFields )
+        {
+            P3PmsgItem b ( L"Range", P3PmsgData() );
+            for ( const auto& f : vFields )
+              SetAttrInt ( b, f.first, f.second );
+            return b;
+        };
+        // Upside down: only a spin button
+        const P3PmsgItem oDown = Body ( { { L"Lower", 100 }, { L"Upper", 0 }, { L"Pos", 30 } } );
+        TF_CHECK(!CSliderCtrl_Deserialise(oSlider, oDown) && !CScrollBar_Deserialise(oBar, oDown));
+        TF_CHECK(CSpinButtonCtrl_Deserialise(oSpin, oDown));
+        TF_CHECK(RangeSnapshot(oSpin) == RangeState({ 100, 0, 30, 10 }));
+        P3PmsgItem oBack ( L"Range", P3PmsgData() );
+        TF_CHECK(CSpinButtonCtrl_Serialise(oSpin, oBack) && AttrInt(oBack, L"Lower") == 100);
+        // Wider than a slider or bar can measure
+        const P3PmsgItem oWide = Body ( { { L"Lower", INT_MIN }, { L"Upper", INT_MAX }, { L"Pos", 0 } } );
+        TF_CHECK(!CSliderCtrl_Deserialise(oSlider, oWide) && !CScrollBar_Deserialise(oBar, oWide));
+        // An empty range
+        const P3PmsgItem oNone = Body ( { { L"Upper", 0 } } );
+        TF_CHECK(CSliderCtrl_Deserialise(oSlider, oNone) && CScrollBar_Deserialise(oBar, oNone));
+        TF_CHECK_EQ(oSlider.GetRangeMax(), 0);
+        // A page takes positions from the end of a scroll bar, not of a slider
+        TF_CHECK(CScrollBar_Deserialise(oBar,   Body ( { { L"Page", 10 }, { L"Pos", 91 } } )));
+        TF_CHECK_EQ(oBar.GetScrollPos(), 91);
+        TF_CHECK(!CScrollBar_Deserialise(oBar,  Body ( { { L"Page", 10 }, { L"Pos", 92 } } )));
+        TF_CHECK(!CScrollBar_Deserialise(oBar,  Body ( { { L"Page", 102 } } )));
+        TF_CHECK(CScrollBar_Deserialise(oBar,   Body ( { { L"Page", 101 } } )));   // nothing to scroll
+        TF_CHECK((oBar.GetStyle() & WS_VISIBLE) != 0);
+        TF_CHECK(CSliderCtrl_Deserialise(oSlider, Body ( { { L"Page", 10 }, { L"Pos", 100 } } )));
+        TF_CHECK(!CSliderCtrl_Deserialise(oSlider, Body ( { { L"Page", -1 } } )));
+        TF_CHECK(!CSliderCtrl_Deserialise(oSlider, Body ( { { L"Line", -1 } } )));
+        TF_CHECK(!CSpinButtonCtrl_Deserialise(oSpin, Body ( { { L"Base", 8 } } )));
+        // Hexadecimal, across zero: Windows itself would move the position
+        TF_CHECK(!CSpinButtonCtrl_Deserialise(oSpin, Body ( { { L"Lower", -50 }, { L"Pos", 20 }, { L"Base", 16 } } )));
+        TF_CHECK(CSpinButtonCtrl_Deserialise(oSpin,  Body ( { { L"Lower", -50 }, { L"Pos", 20 } } )));
+        oSpin.SetBase ( 16 );
+        TF_CHECK(!CSpinButtonCtrl_Serialise(oSpin, oBack));
+        // One layout: a slider's body moves a scroll bar and a spin button
+        P3PmsgItem oShared ( L"Range", P3PmsgData() );
+        SetRange ( oSlider, 10, 60, 33 );
+        TF_CHECK(CSliderCtrl_Serialise(oSlider, oShared));
+        TF_CHECK(CScrollBar_Deserialise(oBar, oShared) && oBar.GetScrollPos() == 33);
+        TF_CHECK(CSpinButtonCtrl_Deserialise(oSpin, oShared) && oSpin.GetPos32() == 33);
+    }
+
+    TF_CASE("spin button pair: its buddy (text follows a restore; a text that is no number is not saved)")
+    {
+        ControlHost     oHost;
+        CEdit           oEdit;
+        CSpinButtonCtrl oSpin;
+        TF_CHECK(oEdit.Create ( WS_CHILD, CRect(0, 0, 60, 24), oHost.Parent(), 2221 ) != FALSE);
+        TF_CHECK(oSpin.Create ( WS_CHILD | UDS_SETBUDDYINT, CRect(60, 0, 80, 24), oHost.Parent(), 2222 ) != FALSE);
+        oSpin.SetBuddy ( &oEdit );
+        P3PmsgItem b ( L"Range", P3PmsgData() );
+        SetAttrInt ( b, L"Pos", 42 );
+        TF_CHECK(CSpinButtonCtrl_Deserialise(oSpin, b));
+        CString str;
+        oEdit.GetWindowText ( str );
+        TF_CHECK(str == _T("42"));
+        oEdit.SetWindowText ( _T("57") );                          // typed by the user
+        P3PmsgItem oOut ( L"Range", P3PmsgData() );
+        TF_CHECK(CSpinButtonCtrl_Serialise(oSpin, oOut));
+        TF_CHECK_EQ(AttrInt(oOut, L"Pos"), 57);
+        oEdit.SetWindowText ( _T("fifty") );
+        P3PmsgItem oNothing ( L"Range", P3PmsgData() );
+        TF_CHECK(!CSpinButtonCtrl_Serialise(oSpin, oNothing));
+        TF_CHECK(!oNothing.IsAttributed());
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -2708,4 +2923,5 @@ void RunControlBridgeSuite()
     TreePair_Cases();
     TabPair_Cases();
     LongText_Cases();
+    RangePair_Cases();
 }

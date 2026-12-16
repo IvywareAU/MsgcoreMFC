@@ -90,6 +90,9 @@
     <ClCompile Include="CTabCtrl_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CRangeCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CProgressCtrl_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -206,6 +209,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CTabCtrl_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CRangeCtrl_Ext.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CProgressCtrl_Ext.h">
