@@ -4,9 +4,9 @@
 that `../TargetcoreMFC/UiBinding.md` binds controls to Targetcore hubs.
 
 **Status:** phases 0 and 1 done (2026-12-13). Phase 2 started: items 1 to 4 (`CEdit`,
-`CStatic`, `CProgressCtrl`, `CButton`) done (2026-12-13) and items 5 and 6 (`CListBox` with
-`CCheckListBox`, `CTreeCtrl`) done (2026-12-16), and their UiBinding adapters are in. Item 7,
-`CTabCtrl`, is next.
+`CStatic`, `CProgressCtrl`, `CButton`) done (2026-12-13) and items 5 to 7 (`CListBox` with
+`CCheckListBox`, `CTreeCtrl`, `CTabCtrl`) done (2026-12-16). The UiBinding adapters for items 1 to
+6 are in; the one for `CTabCtrl` is next.
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
@@ -123,6 +123,10 @@ covering columns, rows (text and item data), selection and the header layout. Th
   `r_Attr()`. Otherwise reading a body changes it, which breaks rule 4.
 - Copying a `P3PmsgItem` copies the whole subtree. To read nested items in place, bind
   `const P3PmsgItem&` to `P3PmsgCurs::r_item()` or construct from a `P3PmsgObject`.
+- (Item 7) Msgcore refuses an item **name** of more than 63 characters. Every pair that writes an
+  entry's text as a name must use `CControl_TextItem` and `CControl_ReadText` (`CControl_Body.h`):
+  a longer text goes in full in attribute `text`, and the name is its beginning. Until 2026-12-16
+  one such entry made the save of the whole control fail, and `CComboBox_Serialise` throw.
 - (Item 2) Msgcore cannot build a wide-string item longer than 32,767 characters: the
   constructor throws a `P2Pevent`. A text limit above that can never be reached by a body, nor
   tested; pick one below it. `CEdit_DeserialiseMaxChars` (1 MiB) is in practice bounded by
@@ -141,7 +145,7 @@ because driving them is the clearest use of the binding.
 | 4 | `CButton` | Check state, including indeterminate | **Done 2026-12-13.** Layouts in `CButton_Ext.h`. One button: `@v`, `@Check` (the `BST_` values; indeterminate only on a three-state box). Push, split, command-link, group-box and owner-drawn buttons are refused (-1): no state, they belong to `Ui.Command`. Radio group: `CButton_SerialiseRadioGroup` / `_DeserialiseRadioGroup` take the parent and the first and last ID (every ID between must be a radio button child, at most 256), body `@v`, `@Count`, `@Sel` (-1 for none). A `Count` that differs from the receiver's group is rejected: the two sides do not have the same group. Ten tests in `ControlBridgeSuite`, five per pair. |
 | 5 | `CListBox`, `CCheckListBox` | Items, item data, selection (single or multi), checks, disabled entries | **Done 2026-12-16.** Layout in `CListBox_Ext.h`: one item per entry as `CComboBox` writes it, with `@sel`, `@chk`, `@dis`; on the body `@v`, `@CurSel`, `@Caret`. Selected is the entry `CurSel` names plus every entry with `sel`, so a `CComboBox` body is also a valid list box body. **One pair for both classes:** it finds out at run time whether the box is a `CCheckListBox`, so checks cannot be lost by calling the wrong pair. It must be given the program's own object, because MFC keeps the checks behind it. Rejected because the control could not show it: two selected entries in a single-selection box, any in an `LBS_NOSEL` one, a check or disabled entry in a plain box, indeterminate in a two-state check list. An owner-drawn box without `LBS_HASSTRINGS` is refused both ways (-1). The body's order is kept even in an `LBS_SORT` box. Eight cases in `ControlBridgeSuite`. `CDragListBox` needs nothing more. |
 | 6 | `CTreeCtrl` | Structure, item data, expanded state, selection | **Done 2026-12-16.** Layout in `CTreeCtrl_Ext.h`: one item per tree item, children nested in its own Desc, with `@exp`, `@sel`, `@chk` and `@more`. Limits: 64 levels and 65,535 items, checked before the control is touched and refused when writing too. `@more` keeps the button of an item whose children are not loaded yet, so a tree filled on demand still works after a restore. Branches are opened without `TVN_ITEMEXPANDING`, so such a program does not add its children twice. The branches above the selected item are always opened, because a tree control cannot select an item it does not show. Not carried: images, bold and cut states, scroll position. **Not for a tree whose item data is memory freed in `TVN_DELETEITEM`.** Eight cases in `ControlBridgeSuite`; the full 65,535 items take about 3 s to write and 0.7 s to apply in a Debug build. |
-| 7 | `CTabCtrl` | Tabs, item data, current tab | |
+| 7 | `CTabCtrl` | Tabs, item data, current tab | **Done 2026-12-16** (the pair). Layout in `CTabCtrl_Ext.h`: one item per tab, `@v` and `@CurSel` on the body; at most 1,024 tabs. Windows sends no notification when a program changes the tab, so the caller shows the page itself. A body with the tabs the control already has only moves the current tab, which keeps their images. Not for a control that called `SetItemExtra`. Five cases in `ControlBridgeSuite`. |
 | 8 | `CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar` | Range, position, and page or ticks | Small, and one shared layout shape |
 | 9 | `CDateTimeCtrl`, `CMonthCalCtrl` | Time or range through `COleTime_Ext`, format | |
 | 10 | `CRichEditCtrl` | RTF or plain text through `EM_STREAMOUT` / `EM_STREAMIN` | RTF from the network is rich input. Add a size limit, a plain-text-only option, and default to plain text when receiving. |

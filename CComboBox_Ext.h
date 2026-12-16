@@ -43,6 +43,12 @@ CComboBox_InsertStringData ( CComboBox& oCComboBox, LPCTSTR lpszString, DWORD_PT
 //                          absent reads as 1, newer is rejected
 //                 CurSel = selected index (INT32), -1 for none; absent
 //                          reads as none
+//       : A text of more than 63 characters, the longest name Msgcore takes,
+//         is written in full as attribute text (a wide string, at most 32,767
+//         characters) on its item, whose name is then only its beginning.
+//         Where there is a text attribute, it is the text.
+//       : CComboBox_Serialise returns the number of entries written, or -1
+//         when the body could not be built; it must not then be used.
 //       : CComboBox_Deserialise REPLACES the control's contents, validates
 //         the whole body before touching the control, and never writes to
 //         the body.  It returns the number of entries applied, or -1 when

@@ -175,6 +175,52 @@ CControl_ReadWstr ( const P3PmsgData& oData, CString& strValue, int nMaxChars )
 }
 
 //
+//  An item that stands for an entry of a control: its name is the text
+//  NOTES: Msgcore refuses a name of more than 63 characters, and an entry's
+//         text can be a path or a sentence.  So a longer text is written in
+//         full as attribute text, and the name is its first 63 characters.
+//         A text that fits is written as a name alone, as it always was
+//       : Throws, as Msgcore does, for a text of more than CControl_TextMax
+//         characters, the most one of its wide strings can hold
+constexpr int CControl_NameMax = 63;
+constexpr int CControl_TextMax = 32767;
+inline P3PmsgItem
+CControl_TextItem ( const CString& strText, const P3PmsgData& oData )
+{
+    if ( strText.GetLength() <= CControl_NameMax )
+      return P3PmsgItem ( (LPCTSTR)strText, oData );
+    // NOTES: Not cut through a surrogate pair
+    int nName = CControl_NameMax;
+    if ( IS_HIGH_SURROGATE ( strText[nName-1] ) )
+      --nName;
+    P3PmsgItem oItem ( (LPCTSTR)strText.Left ( nName ), oData );
+    oItem.r_Attr().DeclareItem ( L"text", P3PmsgData((LPCTSTR)strText), true );
+    return oItem;
+}
+
+//
+//  Reads the text of an item written by CControl_TextItem
+//
+//  Returns:     bool
+//               Valid flag: false when attribute text is there but is not a
+//               wide string of at most CControl_TextMax characters
+inline bool
+CControl_ReadText ( const P3PmsgItem& oItem, CString& strText )
+{
+    if ( oItem.IsAttributed() )
+    {
+      P3PmsgObject oObj = oItem.r_Attr().SelectObject ( L"text" );
+      if ( !oObj.IsVoid() )
+      {
+        P3PmsgField oField ( oObj );
+        return CControl_ReadWstr ( oField.r_data(), strText, CControl_TextMax );
+      }
+    }
+    strText = oItem.r_name().c_name();
+    return true;
+}
+
+//
 //  Finds a named child of an item without creating a Desc it does not have
 //  NOTES: Returns a void object when there is no such child
 inline P3PmsgObject

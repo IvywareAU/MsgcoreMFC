@@ -543,8 +543,8 @@ CListCtrl_Parse ( const P3PmsgItem& oItemList, CListCtrl_State& oState )
           return false;
         const P3PmsgItem& oItem = oCurs.r_item ( );
         CListCtrl_Column oCol;
-        oCol.strText = oItem.r_name().c_name();
-        if ( !CControl_ReadInt ( oItem.r_data(), oCol.nWidth ) ||
+        if ( !CControl_ReadText ( oItem, oCol.strText )        ||
+             !CControl_ReadInt ( oItem.r_data(), oCol.nWidth ) ||
              oCol.nWidth < 0 || oCol.nWidth > CListCtrl_DeserialiseMaxWidth )
           return false;
         bool bPresent = false;
@@ -602,8 +602,8 @@ CListCtrl_Parse ( const P3PmsgItem& oItemList, CListCtrl_State& oState )
           return false;
         const P3PmsgItem& oItem = oCurs.r_item ( );
         CListCtrl_Row oRow;
-        oRow.strText = oItem.r_name().c_name();
-        if ( !CControl_ReadItemData ( oItem.r_data(), oRow.dwItemData ) )
+        if ( !CControl_ReadText     ( oItem, oRow.strText )              ||
+             !CControl_ReadItemData ( oItem.r_data(), oRow.dwItemData ) )
           return false;
         int  nSel     = 0;
         bool bPresent = false;
@@ -620,7 +620,10 @@ CListCtrl_Parse ( const P3PmsgItem& oItemList, CListCtrl_State& oState )
           {
             if ( !oSubs.Goto(c) )
               return false;
-            oRow.vSubItems.push_back ( CString(oSubs.r_name().c_name()) );
+            CString strSub;
+            if ( !CControl_ReadText ( oSubs.r_item(), strSub ) )
+              return false;
+            oRow.vSubItems.push_back ( strSub );
           }
         }
         oState.vRows.push_back ( oRow );
@@ -661,7 +664,7 @@ CListCtrl_Serialise ( CListCtrl& oCListCtrl, P3PmsgItem& oItemList )
       P3PmsgItem oCols ( L"Columns", P3PmsgData() );
       for ( const CListCtrl_Column& oCol : oState.vColumns )
       {
-        P3PmsgItem oItem ( (LPCTSTR)oCol.strText, P3PmsgData((INT32)oCol.nWidth) );
+        P3PmsgItem oItem = CControl_TextItem ( oCol.strText, P3PmsgData((INT32)oCol.nWidth) );
         oItem.r_Attr().DeclareItem ( L"fmt", P3PmsgData((INT32)oCol.nFmt), true );
         if ( oState.bOrder )
           oItem.r_Attr().DeclareItem ( L"pos", P3PmsgData((INT32)oCol.nPos), true );
@@ -672,11 +675,11 @@ CListCtrl_Serialise ( CListCtrl& oCListCtrl, P3PmsgItem& oItemList )
       P3PmsgItem oRows ( L"Rows", P3PmsgData() );
       for ( const CListCtrl_Row& oRow : oState.vRows )
       {
-        P3PmsgItem oItem ( (LPCTSTR)oRow.strText, P3PmsgData(oRow.dwItemData) );
+        P3PmsgItem oItem = CControl_TextItem ( oRow.strText, P3PmsgData(oRow.dwItemData) );
         if ( oRow.bSelected )
           oItem.r_Attr().DeclareItem ( L"sel", P3PmsgData((INT32)1), true );
         for ( const CString& strSub : oRow.vSubItems )
-          oItem.r_Desc() += P3PmsgItem ( (LPCTSTR)strSub, P3PmsgData() );
+          oItem.r_Desc() += CControl_TextItem ( strSub, P3PmsgData() );
         oRows.r_Desc() += oItem;
       }
 

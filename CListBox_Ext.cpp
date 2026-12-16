@@ -150,8 +150,8 @@ namespace
             const P3PmsgItem& oItem = oCurs.r_item ( );
             Entry oEntry;
             int   nSel = 0, nDisabled = 0;
-            oEntry.strText = oItem.r_name().c_name();
-            if ( !CControl_ReadItemData ( oItem.r_data(), oEntry.dwItemData )      ||
+            if ( !CControl_ReadText     ( oItem, oEntry.strText )                  ||
+                 !CControl_ReadItemData ( oItem.r_data(), oEntry.dwItemData )      ||
                  !CControl_ReadAttrInt  ( oItem, L"sel", nSel,          bPresent ) ||
                  !CControl_ReadAttrInt  ( oItem, L"chk", oEntry.nCheck, bPresent ) ||
                  !CControl_ReadAttrInt  ( oItem, L"dis", nDisabled,     bPresent )    )
@@ -219,7 +219,7 @@ CListBox_Serialise ( CListBox& oCListBox, P3PmsgItem& oItemList )
       for ( size_t i = 0; i < oState.vEntries.size(); i++ )
       {
         const Entry& oEntry = oState.vEntries[i];
-        P3PmsgItem oItem ( (LPCTSTR)oEntry.strText, P3PmsgData(oEntry.dwItemData) );
+        P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, P3PmsgData(oEntry.dwItemData) );
         if ( oEntry.bSelected && oTraits.bMultiple )
           oItem.r_Attr().DeclareItem ( L"sel", P3PmsgData((INT32)1), true );
         else if ( oEntry.bSelected )

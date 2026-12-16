@@ -92,6 +92,10 @@ class MsgcoreMFC_EXT SafeBoldItem
 //                               an item that has children
 //           Attr  v    = layout version (INT32), CTreeCtrl_LayoutVersion;
 //                        absent reads as 1, newer is rejected
+//       : A text of more than 63 characters, the longest name Msgcore takes,
+//         is written in full as attribute text (a wide string, at most 32,767
+//         characters) on its item, whose name is then only its beginning.
+//         Where there is a text attribute, it is the text.
 //       : Not carried: images, bold and cut states, and the scroll position.
 //         After a restore every item shows the control's default image.
 //       : chk is for a TVS_CHECKBOXES tree.  A body with a non-zero chk is

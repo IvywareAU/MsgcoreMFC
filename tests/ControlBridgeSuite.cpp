@@ -53,6 +53,7 @@
 #include "../CButton_Ext.h"
 #include "../CListBox_Ext.h"
 #include "../CTreeCtrl_Ext.h"
+#include "../CTabCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -2336,6 +2337,362 @@ static void TreePair_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// CTabCtrl_Serialise / CTabCtrl_Deserialise
+// ---------------------------------------------------------------------------
+
+static CString TabText ( CTabCtrl& oTab, int nIndex )
+{
+    std::vector<TCHAR> vText ( 32768 );
+    TCITEM oItem     = { };
+    oItem.mask       = TCIF_TEXT;
+    oItem.pszText    = vText.data ( );
+    oItem.cchTextMax = (int)vText.size ( );
+    return oTab.GetItem ( nIndex, &oItem ) ? CString ( oItem.pszText ) : CString ( _T("<none>") );
+}
+
+static TCITEM TabItem ( CTabCtrl& oTab, int nIndex )
+{
+    TCITEM oItem = { };
+    oItem.mask   = TCIF_PARAM | TCIF_IMAGE;
+    oTab.GetItem ( nIndex, &oItem );
+    return oItem;
+}
+
+// One line per tab, then the current one
+static std::vector<CString> TabSnapshot ( CTabCtrl& oTab )
+{
+    std::vector<CString> vLines;
+    CString str;
+    for ( int i = 0; i < oTab.GetItemCount(); i++ )
+    {
+      str.Format ( _T("|%llu"), (unsigned long long)(DWORD_PTR)TabItem ( oTab, i ).lParam );
+      vLines.push_back ( TabText ( oTab, i ) + str );
+    }
+    str.Format ( _T("current %d"), oTab.GetCurSel ( ) );
+    vLines.push_back ( str );
+    return vLines;
+}
+
+static bool MakeTabs ( CTabCtrl& oTab, ControlHost& oHost, UINT nID, DWORD dwExtra = 0, CWnd *pParent = nullptr )
+{
+    return oTab.Create ( WS_CHILD | dwExtra, CRect(0, 0, 300, 100)
+                       , pParent ? pParent : oHost.Parent(), nID ) != FALSE;
+}
+
+static void AddTab ( CTabCtrl& oTab, LPCTSTR lpszText, DWORD_PTR dwData, int nImage = -1 )
+{
+    oTab.InsertItem ( TCIF_TEXT | TCIF_PARAM | TCIF_IMAGE, oTab.GetItemCount(), lpszText, nImage, (LPARAM)dwData );
+}
+
+// A duplicate, an empty text, and one item data above 32 bits in a 64-bit build
+static void FillTabs ( CTabCtrl& oTab )
+{
+    const DWORD_PTR dwWide = sizeof(DWORD_PTR) == 8 ? (DWORD_PTR)0x123456789AULL : 0xFEDCBA98u;
+    AddTab ( oTab, _T("General"), 10 );
+    AddTab ( oTab, _T("Links"),   dwWide );
+    AddTab ( oTab, _T(""),        0 );
+    AddTab ( oTab, _T("General"), 13 );
+}
+
+// A parent that counts the tab changes it is told of
+class TabParent : public CWnd
+{
+public:
+    int m_nChange = 0;
+protected:
+    virtual BOOL OnNotify ( WPARAM, LPARAM lParam, LRESULT *pResult ) override
+    {
+        const UINT nCode = reinterpret_cast<NMHDR *>( lParam )->code;
+        if ( nCode == TCN_SELCHANGE || nCode == TCN_SELCHANGING )
+          ++m_nChange;
+        *pResult = 0;
+        return TRUE;
+    }
+};
+
+static void TabPair_Cases()
+{
+    TF_CASE("tab pair: round trip (texts, item data, current tab, a long text, none current)")
+    {
+        ControlHost oHost;
+        CTabCtrl    oFrom, oTo;
+        TF_CHECK(MakeTabs(oFrom, oHost, 2001) && MakeTabs(oTo, oHost, 2002));
+        FillTabs ( oFrom );
+        oFrom.SetCurSel ( 2 );
+        P3PmsgItem oBody ( L"Tabs", P3PmsgData() );
+        TF_CHECK_EQ(CTabCtrl_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(AttrInt(oBody, L"CurSel"), 2);
+        TF_CHECK_EQ(AttrInt(oBody, L"v"), CTabCtrl_LayoutVersion);
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        const std::vector<CString> vTo = TabSnapshot ( oTo );
+        TF_CHECK(vTo == TabSnapshot(oFrom));
+        TF_CHECK(vTo.size() == 5 && vTo[0] == _T("General|10") && vTo[2] == _T("|0")
+              && vTo[3] == _T("General|13") && vTo[4] == _T("current 2"));
+
+        // Longer than the first buffer the pair reads with
+        const CString strLong ( _T('x'), 700 );
+        AddTab ( oFrom, strLong, 14 );
+        oFrom.SetCurSel ( -1 );
+        TF_CHECK_EQ(CTabCtrl_Serialise(oFrom, oBody), 5);
+        TF_CHECK_EQ(AttrInt(oBody, L"CurSel"), -1);
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 5);
+        TF_CHECK(TabText(oTo, 4) == TabText(oFrom, 4));
+        TF_CHECK_EQ(oTo.GetCurSel(), -1);
+        TF_CHECK(TabSnapshot(oTo) == TabSnapshot(oFrom));
+        printf ( "    a 700-character tab text is kept as %d characters\n", TabText(oFrom, 4).GetLength() );
+    }
+
+    TF_CASE("tab pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CTabCtrl    oFrom, oTo;
+        TF_CHECK(MakeTabs(oFrom, oHost, 2001) && MakeTabs(oTo, oHost, 2002));
+        FillTabs ( oFrom );
+        oFrom.SetCurSel ( 1 );
+        P3PmsgItem oBody ( L"Tabs", P3PmsgData() );
+        CTabCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        const std::vector<CString> vOnce = TabSnapshot ( oTo );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        TF_CHECK(TabSnapshot(oTo) == vOnce);
+        // Serialising into the same item again replaces it
+        oFrom.DeleteItem ( 3 );
+        TF_CHECK_EQ(CTabCtrl_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(TabSnapshot(oTo) == TabSnapshot(oFrom));
+        TF_CHECK_EQ((int)oBody.r_Attr().GetCount(), 2);            // v, CurSel
+    }
+
+    TF_CASE("tab pair: replace (old tabs are gone, an empty body clears, the same tabs keep their images)")
+    {
+        ControlHost oHost;
+        CTabCtrl    oFrom, oTo, oEmpty;
+        TF_CHECK(MakeTabs(oFrom, oHost, 2001) && MakeTabs(oTo, oHost, 2002) && MakeTabs(oEmpty, oHost, 2003));
+        FillTabs ( oFrom );
+        oFrom.SetCurSel ( 3 );
+        for ( int i = 0; i < 6; i++ )
+          AddTab ( oTo, _T("old"), i, i );
+        P3PmsgItem oBody ( L"Tabs", P3PmsgData() );
+        CTabCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        TF_CHECK(TabSnapshot(oTo) == TabSnapshot(oFrom));
+        TF_CHECK_EQ(TabItem(oTo, 1).iImage, -1);                   // new tabs: no image
+
+        // Only the current tab differs: the tabs themselves are not rebuilt
+        TCITEM oImage = { };
+        oImage.mask   = TCIF_IMAGE;
+        oImage.iImage = 5;
+        oTo.SetItem ( 1, &oImage );
+        SetAttrInt ( oBody, L"CurSel", 0 );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        TF_CHECK_EQ(oTo.GetCurSel(), 0);
+        TF_CHECK_EQ(TabItem(oTo, 1).iImage, 5);
+        // The same texts with other item data are other tabs
+        oImage.mask   = TCIF_PARAM;
+        oImage.lParam = 99;
+        oFrom.SetItem ( 0, &oImage );
+        CTabCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        TF_CHECK(TabSnapshot(oTo) == TabSnapshot(oFrom));
+        TF_CHECK_EQ(TabItem(oTo, 1).iImage, -1);
+
+        P3PmsgItem oBodyEmpty ( L"Tabs", P3PmsgData() );
+        TF_CHECK_EQ(CTabCtrl_Serialise(oEmpty, oBodyEmpty), 0);
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBodyEmpty), 0);
+        TF_CHECK_EQ(oTo.GetItemCount(), 0);
+        TF_CHECK_EQ(oTo.GetCurSel(), -1);
+    }
+
+    TF_CASE("tab pair: rejection (newer @v, bad types, CurSel out of range, too many tabs)")
+    {
+        ControlHost oHost;
+        CTabCtrl    oTo;
+        TF_CHECK(MakeTabs(oTo, oHost, 2002));
+        FillTabs ( oTo );
+        oTo.SetCurSel ( 1 );
+        const std::vector<CString> vKept = TabSnapshot ( oTo );
+        auto Body = []( LPCWSTR lpszAttr, const P3PmsgData& oValue, const P3PmsgData& oData )
+        {
+            P3PmsgItem b ( L"Tabs", P3PmsgData() );
+            b.r_Desc() += P3PmsgItem ( L"one", P3PmsgData((INT32)1) );
+            b.r_Desc() += P3PmsgItem ( L"two", oData );
+            b.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            return b;
+        };
+        const P3PmsgData oOne ( (INT32)1 ), oText ( L"1" );
+        auto Refused = [&]( const P3PmsgItem& b )
+        {
+            return CTabCtrl_Deserialise ( oTo, b ) == -1 && TabSnapshot ( oTo ) == vKept;
+        };
+        TF_CHECK(Refused(Body(L"v",      P3PmsgData((INT32)2),  oOne)));
+        TF_CHECK(Refused(Body(L"v",      P3PmsgData((INT32)0),  oOne)));
+        TF_CHECK(Refused(Body(L"CurSel", P3PmsgData((INT32)2),  oOne)));   // past the last tab
+        TF_CHECK(Refused(Body(L"CurSel", P3PmsgData((INT32)-2), oOne)));
+        TF_CHECK(Refused(Body(L"CurSel", oText,                 oOne)));
+        TF_CHECK(Refused(Body(L"CurSel", oOne,                  P3PmsgData(2.5))));
+        P3PmsgItem oMany ( L"Tabs", P3PmsgData() );
+        for ( int i = 0; i < CTabCtrl_SerialiseMax; i++ )
+          oMany.r_Desc() += P3PmsgItem ( L"t", P3PmsgData((INT32)i) );
+        P3PmsgItem oTooMany ( oMany );
+        oTooMany.r_Desc() += P3PmsgItem ( L"t", P3PmsgData((INT32)0) );
+        TF_CHECK(Refused(oTooMany));
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oMany), CTabCtrl_SerialiseMax);
+        AddTab ( oTo, _T("t"), 0 );
+        P3PmsgItem oOut ( L"Tabs", P3PmsgData() );
+        TF_CHECK_EQ(CTabCtrl_Serialise(oTo, oOut), -1);
+        TF_CHECK(!oOut.IsAttributed() && !oOut.IsDescendant());
+    }
+
+    TF_CASE("tab pair: input untouched, and the parent is told nothing")
+    {
+        ControlHost oHost;
+        TabParent   oParent;
+        CTabCtrl    oFrom, oTo;
+        TF_CHECK(oParent.CreateEx ( 0, AfxRegisterWndClass(0), _T(""), WS_CHILD, CRect(0, 0, 300, 300)
+                                  , oHost.Parent(), 2004 ) != FALSE);
+        TF_CHECK(MakeTabs(oFrom, oHost, 2001) && MakeTabs(oTo, oHost, 2002, 0, &oParent));
+        FillTabs ( oFrom );
+        oFrom.SetCurSel ( 2 );
+        P3PmsgItem oBody ( L"Tabs", P3PmsgData() );
+        CTabCtrl_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBody), 4);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        TF_CHECK_EQ(oParent.m_nChange, 0);                         // what the header promises
+        P3PmsgItem oBare ( L"Tabs", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTo, oBare), 0);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed() && !oBare.IsDescendant());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Texts longer than a Msgcore name (63 characters), in every pair that has them
+// ---------------------------------------------------------------------------
+
+static void LongText_Cases()
+{
+    // 63 is the last that fits a name. Each text ends in a letter of its own,
+    // so one cut short cannot pass for another
+    static const int aLength[] = { 63, 64, 65, 700 };
+    auto Text = []( int nLength, TCHAR chLast ) { return CString ( _T('x'), nLength - 1 ) + chLast; };
+
+    TF_CASE("long texts: combo box, list box, tree and tab entries come back whole")
+    {
+        ControlHost oHost;
+        CComboBox   oCombo, oCombo2;
+        CListBox    oList,  oList2;
+        CTreeCtrl   oTree,  oTree2;
+        CTabCtrl    oTab,   oTab2;
+        TF_CHECK(MakeCombo(oCombo, oHost, 2101) && MakeCombo(oCombo2, oHost, 2102)
+              && MakeListBox(oList, oHost, 2103) && MakeListBox(oList2, oHost, 2104)
+              && MakeTree(oTree, oHost, 2105) && MakeTree(oTree2, oHost, 2106)
+              && MakeTabs(oTab, oHost, 2107) && MakeTabs(oTab2, oHost, 2108));
+        HTREEITEM hParent = TVI_ROOT;
+        for ( int n : aLength )
+        {
+          const CString str = Text ( n, _T('a') );
+          oCombo.AddString ( str );
+          oList.AddString ( str );
+          hParent = AddTreeItem ( oTree, str, n, hParent );
+          AddTab ( oTab, str, n );
+        }
+        P3PmsgItem b1 ( L"b", P3PmsgData() ), b2 ( L"b", P3PmsgData() ), b3 ( L"b", P3PmsgData() ), b4 ( L"b", P3PmsgData() );
+        TF_CHECK_EQ(CComboBox_Serialise(oCombo, b1), 4);
+        TF_CHECK_EQ(CListBox_Serialise(oList, b2), 4);
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oTree, b3), 4);
+        TF_CHECK_EQ(CTabCtrl_Serialise(oTab, b4), 4);
+        TF_CHECK_EQ(CComboBox_Deserialise(oCombo2, b1), 4);
+        TF_CHECK_EQ(CListBox_Deserialise(oList2, b2), 4);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTree2, b3), 4);
+        TF_CHECK_EQ(CTabCtrl_Deserialise(oTab2, b4), 4);
+        TF_CHECK(ComboSnapshot(oCombo2) == ComboSnapshot(oCombo));
+        TF_CHECK(ListBoxSnapshot(oList2) == ListBoxSnapshot(oList));
+        TF_CHECK(TreeSnapshot(oTree2) == TreeSnapshot(oTree));
+        TF_CHECK(TabSnapshot(oTab2) == TabSnapshot(oTab));
+        HTREEITEM h = oTree2.GetRootItem ( );
+        for ( int i = 0; i < 4; i++ )
+        {
+          const CString str = Text ( aLength[i], _T('a') );
+          CString strCombo, strList;
+          oCombo2.GetLBText ( i, strCombo );
+          oList2.GetText ( i, strList );
+          TF_CHECK(strCombo == str && strList == str && TabText(oTab2, i) == str && oTree2.GetItemText(h) == str);
+          h = oTree2.GetChildItem ( h );
+        }
+        // One that fits is written exactly as before: a name, nothing more
+        P3PmsgCurs oCurs ( b1.r_Desc() );
+        TF_CHECK(oCurs.Goto(0) && !oCurs.r_item().IsAttributed());
+        TF_CHECK(oCurs.Goto(1) && oCurs.r_item().IsAttributed());
+    }
+
+    TF_CASE("long texts: list control headers, rows and cells come back whole")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(oFrom.Create ( WS_CHILD | LVS_REPORT, CRect(0, 0, 300, 200), oHost.Parent(), 2111 ) != FALSE);
+        TF_CHECK(oTo.Create   ( WS_CHILD | LVS_REPORT, CRect(0, 0, 300, 200), oHost.Parent(), 2112 ) != FALSE);
+        oFrom.InsertColumn ( 0, Text ( 64, _T('h') ), LVCFMT_LEFT, 50 );
+        oFrom.InsertColumn ( 1, Text ( 200, _T('i') ), LVCFMT_LEFT, 50 );
+        for ( int i = 0; i < 4; i++ )
+        {
+          oFrom.InsertItem ( i, Text ( aLength[i], _T('r') ) );
+          oFrom.SetItemText ( i, 1, Text ( aLength[i], _T('c') ) );
+        }
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListCtrl_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 4);
+        for ( int i = 0; i < 4; i++ )
+          TF_CHECK(oTo.GetItemText(i, 0) == Text(aLength[i], _T('r')) && oTo.GetItemText(i, 1) == Text(aLength[i], _T('c')));
+        for ( int c = 0; c < 2; c++ )
+        {
+          TCHAR    szText[512] = { 0 };
+          LVCOLUMN oColumn     = { 0 };
+          oColumn.mask       = LVCF_TEXT;
+          oColumn.pszText    = szText;
+          oColumn.cchTextMax = 512;
+          TF_CHECK(oTo.GetColumn(c, &oColumn) && CString(oColumn.pszText) == ( c ? Text(200, _T('i')) : Text(64, _T('h')) ));
+        }
+    }
+
+    TF_CASE("long texts: the limit, a text of the wrong type, and a surrogate pair at the cut")
+    {
+        ControlHost oHost;
+        CComboBox   oFrom, oTo;
+        TF_CHECK(MakeCombo(oFrom, oHost, 2121) && MakeCombo(oTo, oHost, 2122));
+        const CString strMost = Text ( CControl_TextMax, _T('z') );
+        oFrom.AddString ( strMost );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        TF_CHECK_EQ(CComboBox_Serialise(oFrom, oBody), 1);
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 1);
+        CString str;
+        oTo.GetLBText ( 0, str );
+        TF_CHECK(str == strMost);
+        oFrom.AddString ( strMost + _T("z") );
+        TF_CHECK_EQ(CComboBox_Serialise(oFrom, oBody), -1);        // refused, not thrown
+
+        const ComboState oKept = ComboSnapshot ( oTo );
+        P3PmsgItem b ( L"Combo", P3PmsgData() ), e ( L"one", P3PmsgData((INT32)1) );
+        SetAttrInt ( e, L"text", 5 );
+        b.r_Desc() += e;
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, b), -1);
+        TF_CHECK(ComboSnapshot(oTo) == oKept);
+
+        // Characters 63 and 64 are one symbol
+        const CString strPair = CString ( _T('x'), 62 ) + L"\xD83D\xDE00" + _T("end");
+        oFrom.ResetContent ( );
+        oFrom.AddString ( strPair );
+        TF_CHECK_EQ(CComboBox_Serialise(oFrom, oBody), 1);
+        P3PmsgCurs oCurs ( oBody.r_Desc() );
+        TF_CHECK(oCurs.Goto(0) && wcslen(oCurs.r_item().r_name().c_name()) == 62);
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 1);
+        oTo.GetLBText ( 0, str );
+        TF_CHECK(str == strPair);
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -2349,4 +2706,6 @@ void RunControlBridgeSuite()
     RadioGroup_Cases();
     ListBoxPair_Cases();
     TreePair_Cases();
+    TabPair_Cases();
+    LongText_Cases();
 }

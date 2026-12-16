@@ -456,9 +456,9 @@ namespace
           TreeEntry oEntry;
           int       nExpanded = 0, nSelected = 0, nMore = 0;
           bool      bPresent  = false;
-          oEntry.strText = oItem.r_name().c_name();
           oEntry.nDepth  = nDepth;
-          if ( !CControl_ReadItemData ( oItem.r_data(), oEntry.dwItemData )       ||
+          if ( !CControl_ReadText     ( oItem, oEntry.strText )                   ||
+               !CControl_ReadItemData ( oItem.r_data(), oEntry.dwItemData )       ||
                !CControl_ReadAttrInt  ( oItem, L"exp",  nExpanded,     bPresent ) ||
                !CControl_ReadAttrInt  ( oItem, L"sel",  nSelected,     bPresent ) ||
                !CControl_ReadAttrInt  ( oItem, L"chk",  oEntry.nCheck, bPresent ) ||
@@ -518,7 +518,7 @@ namespace
         while ( nIndex < oState.vEntries.size() && oState.vEntries[nIndex].nDepth == nDepth )
         {
           const TreeEntry& oEntry = oState.vEntries[nIndex];
-          P3PmsgItem oItem ( (LPCTSTR)oEntry.strText, P3PmsgData(oEntry.dwItemData) );
+          P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, P3PmsgData(oEntry.dwItemData) );
           if ( oEntry.bExpanded )
             oItem.r_Attr().DeclareItem ( L"exp",  P3PmsgData((INT32)1), true );
           if ( (int)nIndex == oState.nSelected )

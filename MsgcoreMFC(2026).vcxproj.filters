@@ -87,6 +87,9 @@
     <ClCompile Include="CListBox_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CTabCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CProgressCtrl_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -200,6 +203,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CListBox_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CTabCtrl_Ext.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CProgressCtrl_Ext.h">

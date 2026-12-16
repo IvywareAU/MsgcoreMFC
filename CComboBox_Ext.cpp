@@ -81,31 +81,36 @@ CComboBox_InsertStringData ( CComboBox& oCComboBox
 //               Serialisation item
 //
 //  Returns:     int
-//               Entries serialised
+//               Entries serialised, or -1 when the body could not be built
 MsgcoreMFC_EXT int
 CComboBox_Serialise ( CComboBox& oCComboBox, P3PmsgItem& oItemCombo )
 {
-    // Drop all existing entries
-    // NOTES: Only when there are some: r_Desc() on an item with no
-    //        descendants creates an empty Desc that Msgcore's debug checks
-    //        then report (refer CControl_ChildCount)
-    if ( oItemCombo.IsDescendant() )
-      oItemCombo.r_Desc().Truncate ( );
-    CString strLBText;
-    for ( int i = 0; i < oCComboBox.GetCount(); i++ )
+    try
     {
-      oCComboBox.GetLBText ( i, strLBText );
-      P3PmsgData oData ( oCComboBox.GetItemData(i) );
-      LPCTSTR lpcnLBText = strLBText;
-      oItemCombo.r_Desc() += P3PmsgItem ( lpcnLBText, oData );
+      // Drop all existing entries
+      // NOTES: Only when there are some: r_Desc() on an item with no
+      //        descendants creates an empty Desc that Msgcore's debug checks
+      //        then report (refer CControl_ChildCount)
+      if ( oItemCombo.IsDescendant() )
+        oItemCombo.r_Desc().Truncate ( );
+      CString strLBText;
+      for ( int i = 0; i < oCComboBox.GetCount(); i++ )
+      {
+        oCComboBox.GetLBText ( i, strLBText );
+        oItemCombo.r_Desc() += CControl_TextItem ( strLBText, P3PmsgData(oCComboBox.GetItemData(i)) );
+      }
+      // Current selection, and layout version
+      // NOTES: Declared with update, so serialising into the same item again
+      //        replaces the selection rather than keeping the first one
+      P3PmsgData oData((INT32)oCComboBox.GetCurSel());
+      oItemCombo.r_Attr().DeclareItem(L"CurSel",oData,true);
+      CControl_WriteLayoutVersion ( oItemCombo, CComboBox_LayoutVersion );
+      return oCComboBox.GetCount();
     }
-    // Current selection, and layout version
-    // NOTES: Declared with update, so serialising into the same item again
-    //        replaces the selection rather than keeping the first one
-    P3PmsgData oData((INT32)oCComboBox.GetCurSel());
-    oItemCombo.r_Attr().DeclareItem(L"CurSel",oData,true);
-    CControl_WriteLayoutVersion ( oItemCombo, CComboBox_LayoutVersion );
-    return oCComboBox.GetCount();
+    catch_pP2Pevent_Cancel
+    catch_pCException_Cancel
+    catch_ALL_Cancel
+    return -1;
 }
 //
 //  Captures a CComboBox's contents so a failed apply can be undone
@@ -183,8 +188,9 @@ CComboBox_Deserialise ( CComboBox& oCComboBox, const P3PmsgItem& oItemCombo )
         for ( int i = 0; i < nCount && oCurs.Goto(i); i++ )
         {
           CComboBox_Entry oEntry;
-          oEntry.strText = oCurs.r_name().c_name();
-          if ( !CControl_ReadItemData ( oCurs.r_data(), oEntry.dwItemData ) )
+          const P3PmsgItem& oItem = oCurs.r_item ( );
+          if ( !CControl_ReadText     ( oItem, oEntry.strText )              ||
+               !CControl_ReadItemData ( oItem.r_data(), oEntry.dwItemData )    )
             return -1;
           vEntries.push_back ( oEntry );
         }

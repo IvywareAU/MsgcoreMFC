@@ -109,6 +109,10 @@ CListCtrl_DeserialiseHeader ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemHead
 //                                  column 1; name = cell text.  Fewer than
 //                                  the columns leaves the rest empty; more
 //                                  is rejected
+//       : A text of more than 63 characters, the longest name Msgcore takes,
+//         is written in full as attribute text (a wide string, at most 32,767
+//         characters) on its item, whose name is then only its beginning.
+//         Where there is a text attribute, it is the text.
 //       : An absent Columns or Rows reads as empty: the body describes the
 //         whole list (rule 1), so a body with no rows clears the rows.
 //       : CListCtrl_Deserialise REPLACES the control's columns and rows,

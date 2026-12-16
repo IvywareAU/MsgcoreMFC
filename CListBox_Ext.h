@@ -39,6 +39,10 @@
 //                 Caret  = index of the entry with the focus rectangle
 //                          (INT32); absent or -1 reads as the first entry.
 //                          Applied to a multiple-selection box only
+//       : A text of more than 63 characters, the longest name Msgcore takes,
+//         is written in full as attribute text (a wide string, at most 32,767
+//         characters) on its item, whose name is then only its beginning.
+//         Where there is a text attribute, it is the text.
 //       : What is selected is the entry CurSel names AND every entry with
 //         sel.  CListBox_Serialise writes CurSel for a single-selection box
 //         and sel for a multiple-selection one (whose CurSel is then -1), so
