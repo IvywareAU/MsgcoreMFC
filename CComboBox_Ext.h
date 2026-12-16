@@ -60,3 +60,29 @@ MsgcoreMFC_EXT int
 CComboBox_Serialise ( CComboBox& oCComboBox, P3PmsgItem& oItemCombo );
 MsgcoreMFC_EXT int
 CComboBox_Deserialise ( CComboBox& oCComboBox, const P3PmsgItem& oItemCombo );
+
+//
+//  CComboBoxEx serialisation
+//  NOTES: CComboBox's layout, with more on each entry, so each reads the
+//         other's bodies; a plain combo box shows no images.
+//           Attr  img  = image index (INT32); absent or -1 reads as none
+//                 simg = image index while selected (INT32); absent reads as
+//                        img
+//                 ovl  = overlay image, 0 none to 15 (INT32); absent reads
+//                        as 0
+//                 ind  = indent, 0 to 255 steps of 10 pixels (INT32); absent
+//                        reads as 0
+//       : The images themselves are the program's: only the indexes travel.
+//         Where the control has an image list, an index past its end is
+//         rejected.
+//       : Text and images the program supplies on request (CBEN_GETDISPINFO)
+//         are written as what it answered, and are fixed after a restore.
+//       : NOT for a control whose item data is memory the program frees in
+//         CBEN_DELETEITEM: the old entries are deleted, so it would be
+//         freed, and the number in the body is put back as it stands.
+//       : Returns, limits and the rest as for CComboBox.  What the user has
+//         typed into an editable one is not carried by either.
+MsgcoreMFC_EXT int
+CComboBoxEx_Serialise ( CComboBoxEx& oCComboBoxEx, P3PmsgItem& oItemCombo );
+MsgcoreMFC_EXT int
+CComboBoxEx_Deserialise ( CComboBoxEx& oCComboBoxEx, const P3PmsgItem& oItemCombo );

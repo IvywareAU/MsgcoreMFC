@@ -7,8 +7,9 @@ that `../TargetcoreMFC/UiBinding.md` binds controls to Targetcore hubs.
 `CStatic`, `CProgressCtrl`, `CButton`) done (2026-12-13) and items 5 to 7 (`CListBox` with
 `CCheckListBox`, `CTreeCtrl`, `CTabCtrl`) done (2026-12-16), and their UiBinding adapters are in.
 Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) and item 9 (`CDateTimeCtrl`,
-`CMonthCalCtrl`) and item 10 (`CRichEditCtrl`) are done (2026-12-17), pairs and adapters. Item 11
-(`CComboBoxEx`) is next.
+`CMonthCalCtrl`), item 10 (`CRichEditCtrl`), item 11 (`CComboBoxEx`) and item 12 (`CHotKeyCtrl`,
+`CIPAddressCtrl`, `CNetAddressCtrl`) are done (2026-12-17), pairs and adapters. **Phase 2 is
+complete.** Phase 3 is next.
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
@@ -153,8 +154,8 @@ because driving them is the clearest use of the binding.
 | 8 | `CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar` | Range, position, page, line or base | **Done 2026-12-17.** One layout for the three, in `CRangeCtrl_Ext.h`, so a body from one is read by another. A range may run downwards for a spin button only. Base 16 is refused with a range that crosses zero, because Windows itself moves the position to one end there. Tick marks, slider selection and spin acceleration are not carried. Five cases in `ControlBridgeSuite`. |
 | 9 | `CDateTimeCtrl`, `CMonthCalCtrl` | Date, time, days selected, limits | **Done 2026-12-17.** One layout for the two, in `CDateCtrl_Ext.h`. Dates are `YYYYMMDD` integers as `COleTime_YYYYMMDD` writes them, times `HHMMSS`, with no time zone, so every reader shows the same day; a UTC time could show another. Limits are part of the state: a body without them takes them away. **The format is not carried:** Windows can set a picker's format but not report it. Four cases in `ControlBridgeSuite`. |
 | 10 | `CRichEditCtrl` | RTF or plain text through `EM_STREAMOUT` / `EM_STREAMIN` | **Done 2026-12-17.** `CRichEditCtrl_Ext.h`: the `CEdit` layout plus an optional `Rtf`, so each reads the other's bodies. **Plain text unless the caller asks for formatting, on both sides.** A received RTF is checked against a list of allowed control words before the control sees it: no objects, pictures, links, hidden text, tables or binary data, and limits on size, nesting and font and colour numbers. One with anything else is rejected whole. At most 1,048,576 characters and 4 MiB of RTF. Six cases in `ControlBridgeSuite`, 33 hostile or broken inputs among them. |
-| 11 | `CComboBoxEx` | Items with images and indents, selection | Follows the fixed `CComboBox` pair |
-| 12 | `CHotKeyCtrl`, `CIPAddressCtrl`, `CNetAddressCtrl` | Key and modifiers; address | |
+| 11 | `CComboBoxEx` | Items with images and indents, selection | **Done 2026-12-17.** In `CComboBox_Ext.h`: `CComboBox`'s layout with `@img`, `@simg`, `@ovl` and `@ind` on each entry, so each reads the other's bodies. Only image indexes travel, and one past the end of the control's image list is rejected. Not for item data freed in `CBEN_DELETEITEM`. |
+| 12 | `CHotKeyCtrl`, `CIPAddressCtrl`, `CNetAddressCtrl` | Key and modifiers; address | **Done 2026-12-17.** `CHotKeyCtrl_Ext.h` (`@Key`, `@Mods`) and `CIPAddressCtrl_Ext.h` (`@Address` as text). Blank is not 0.0.0.0, and a half typed address is not saved. Windows refuses an address outside `SetFieldRange` only after setting some of its fields, so the old ones are put back. `CNetAddressCtrl` is a `CEdit` and the `CEdit` pair serves it. |
 
 **No pair, `Ui.Command` only:** push `CButton`, `CBitmapButton`, `CSplitButton`, `CLinkCtrl`
 (clicks), `CAnimateCtrl`, `CToolTipCtrl`, `CPagerCtrl`. Add helpers only where a real gap shows

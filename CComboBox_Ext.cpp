@@ -228,3 +228,221 @@ CComboBox_Deserialise ( CComboBox& oCComboBox, const P3PmsgItem& oItemCombo )
     oCComboBox.Invalidate ( );
     return bApplied ? (int)vEntries.size() : -1;
 }
+
+///////////////////////////////////////////////////////////////////////////////
+//  CComboBoxEx serialisation
+//  NOTES: Layout in CComboBox_Ext.h
+namespace
+{
+    struct ExEntry
+    {
+        CString   strText;
+        DWORD_PTR dwItemData = 0;
+        int       nImage     = -1;     // -1 none, or the program is asked
+        int       nSelected  = -1;     // the image while selected
+        int       nOverlay   = 0;
+        int       nIndent    = 0;
+    };
+    struct ExState
+    {
+        std::vector<ExEntry> vEntries;
+        int                  nCurSel = -1;
+    };
+    constexpr int  c_nMaxImage  = 32767;
+    constexpr int  c_nMaxIndent = 255;
+    constexpr UINT c_uExFields  = CBEIF_TEXT | CBEIF_LPARAM | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE
+                                | CBEIF_OVERLAY | CBEIF_INDENT;
+
+    bool
+    Ex_Capture ( CComboBoxEx& oCComboBoxEx, ExState& oState )
+    {
+        oState = ExState ( );
+        const int nCount = oCComboBoxEx.GetCount ( );
+        std::vector<TCHAR> vText ( 256 );
+        for ( int i = 0; i < nCount; i++ )
+        {
+          COMBOBOXEXITEM oItem = { };
+          // NOTES: The control cuts a text to the buffer and does not say
+          //        so: the buffer grows until there is room to spare
+          for ( ;; )
+          {
+            oItem            = { };
+            oItem.mask       = c_uExFields;
+            oItem.iItem      = i;
+            oItem.pszText    = vText.data ( );
+            oItem.cchTextMax = (int)vText.size ( );
+            if ( !oCComboBoxEx.GetItem ( &oItem ) )
+              return false;
+            if ( !oItem.pszText || _tcsnlen ( oItem.pszText, vText.size() ) < vText.size() - 1 )
+              break;
+            if ( vText.size() > (size_t)CControl_TextMax + 1 )
+              return false;
+            vText.assign ( vText.size() * 2, 0 );
+          }
+          ExEntry oEntry;
+          oEntry.strText    = oItem.pszText;
+          oEntry.dwItemData = (DWORD_PTR)oItem.lParam;
+          oEntry.nImage     = oItem.iImage;
+          oEntry.nSelected  = oItem.iSelectedImage;
+          oEntry.nOverlay   = oItem.iOverlay;
+          oEntry.nIndent    = oItem.iIndent;
+          oState.vEntries.push_back ( oEntry );
+        }
+        oState.nCurSel = oCComboBoxEx.GetCurSel ( );
+        return true;
+    }
+    bool
+    Ex_Apply ( CComboBoxEx& oCComboBoxEx, const ExState& oState )
+    {
+        oCComboBoxEx.ResetContent ( );
+        for ( int i = 0; i < (int)oState.vEntries.size(); i++ )
+        {
+          const ExEntry& oEntry = oState.vEntries[i];
+          COMBOBOXEXITEM oItem  = { };
+          oItem.mask           = c_uExFields;
+          oItem.iItem          = i;
+          oItem.pszText        = const_cast<LPTSTR>( (LPCTSTR)oEntry.strText );
+          oItem.lParam         = (LPARAM)oEntry.dwItemData;
+          oItem.iImage         = oEntry.nImage;
+          oItem.iSelectedImage = oEntry.nSelected;
+          oItem.iOverlay       = oEntry.nOverlay;
+          oItem.iIndent        = oEntry.nIndent;
+          if ( oCComboBoxEx.InsertItem ( &oItem ) != i )
+            return false;
+        }
+        oCComboBoxEx.SetCurSel ( oState.nCurSel );
+        return oCComboBoxEx.GetCurSel ( ) == oState.nCurSel;
+    }
+
+    //
+    //  Reads and validates a body; nImages is one past the highest image
+    //  NOTES: Rules 3 and 4 (FixMe.md): the body is only read
+    bool
+    Ex_Parse ( const P3PmsgItem& oItemCombo, int nImages, ExState& oState )
+    {
+        oState = ExState ( );
+        if ( !CControl_CheckLayoutVersion ( oItemCombo, CComboBox_LayoutVersion ) )
+          return false;
+        const int nCount = CControl_ChildCount ( oItemCombo );
+        if ( nCount < 0 || nCount > CComboBox_DeserialiseMax )
+          return false;
+        bool bPresent = false;
+        if ( nCount > 0 )
+        {
+          P3PmsgCurs oCurs ( oItemCombo.r_Desc() );
+          for ( int i = 0; i < nCount; i++ )
+          {
+            if ( !oCurs.Goto ( i ) )
+              return false;
+            const P3PmsgItem& oItem = oCurs.r_item ( );
+            ExEntry oEntry;
+            if ( !CControl_ReadText     ( oItem, oEntry.strText )                  ||
+                 !CControl_ReadItemData ( oItem.r_data(), oEntry.dwItemData )      ||
+                 !CControl_ReadAttrInt  ( oItem, L"img",  oEntry.nImage, bPresent )   )
+              return false;
+            oEntry.nSelected = oEntry.nImage;
+            if ( !CControl_ReadAttrInt  ( oItem, L"simg", oEntry.nSelected, bPresent ) ||
+                 !CControl_ReadAttrInt  ( oItem, L"ovl",  oEntry.nOverlay,  bPresent ) ||
+                 !CControl_ReadAttrInt  ( oItem, L"ind",  oEntry.nIndent,   bPresent )    )
+              return false;
+            if ( oEntry.nImage    < -1 || oEntry.nImage    >= nImages ||
+                 oEntry.nSelected < -1 || oEntry.nSelected >= nImages ||
+                 oEntry.nOverlay  <  0 || oEntry.nOverlay  >  15      ||
+                 oEntry.nIndent   <  0 || oEntry.nIndent   >  c_nMaxIndent )
+              return false;
+            oState.vEntries.push_back ( oEntry );
+          }
+        }
+        return CControl_ReadAttrInt ( oItemCombo, L"CurSel", oState.nCurSel, bPresent ) &&
+               oState.nCurSel >= -1 && oState.nCurSel < nCount;
+    }
+}
+
+//
+//  Serialises a CComboBoxEx's contents
+//
+//  Parameters:  CComboBoxEx& oCComboBoxEx
+//               Object to be serialised
+//
+//               P3PmsgItem& oItemCombo
+//               Serialisation item.  Its entries are replaced.
+//
+//  Returns:     int
+//               Entries written, or -1 when the body could not be built
+MsgcoreMFC_EXT int
+CComboBoxEx_Serialise ( CComboBoxEx& oCComboBoxEx, P3PmsgItem& oItemCombo )
+{
+    if ( !oCComboBoxEx.GetSafeHwnd() )
+      return -1;
+    try
+    {
+      ExState oState;
+      if ( !Ex_Capture ( oCComboBoxEx, oState ) )
+        return -1;
+      // NOTES: Only when there are some (refer CControl_ChildCount)
+      if ( oItemCombo.IsDescendant() )
+        oItemCombo.r_Desc().Truncate ( );
+      for ( const ExEntry& oEntry : oState.vEntries )
+      {
+        P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, P3PmsgData(oEntry.dwItemData) );
+        if ( oEntry.nImage != -1 )
+          oItem.r_Attr().DeclareItem ( L"img",  P3PmsgData((INT32)oEntry.nImage),    true );
+        if ( oEntry.nSelected != oEntry.nImage )
+          oItem.r_Attr().DeclareItem ( L"simg", P3PmsgData((INT32)oEntry.nSelected), true );
+        if ( oEntry.nOverlay )
+          oItem.r_Attr().DeclareItem ( L"ovl",  P3PmsgData((INT32)oEntry.nOverlay),  true );
+        if ( oEntry.nIndent )
+          oItem.r_Attr().DeclareItem ( L"ind",  P3PmsgData((INT32)oEntry.nIndent),   true );
+        oItemCombo.r_Desc() += oItem;
+      }
+      oItemCombo.r_Attr().DeclareItem ( L"CurSel", P3PmsgData((INT32)oState.nCurSel), true );
+      CControl_WriteLayoutVersion ( oItemCombo, CComboBox_LayoutVersion );
+      return (int)oState.vEntries.size ( );
+    }
+    catch_pP2Pevent_Cancel
+    catch_pCException_Cancel
+    catch_ALL_Cancel
+    return -1;
+}
+
+//
+//  Deserialises a CComboBoxEx's contents
+//  NOTES: Rules 1 to 4 (FixMe.md).  An apply the control refuses part way is
+//         rolled back.
+//
+//  Parameters:  CComboBoxEx& oCComboBoxEx
+//               Object to be deserialised into
+//
+//               const P3PmsgItem& oItemCombo
+//               Serialisation item, as written by CComboBoxEx_Serialise or
+//               CComboBox_Serialise
+//
+//  Returns:     int
+//               Entries applied (0 for an empty body), or
+//               -1 when the body was rejected and the control left as it was
+MsgcoreMFC_EXT int
+CComboBoxEx_Deserialise ( CComboBoxEx& oCComboBoxEx, const P3PmsgItem& oItemCombo )
+{
+    if ( !oCComboBoxEx.GetSafeHwnd() )
+      return -1;
+    ExState          oState, oPrevious;
+    bool             bValidated = false;
+    const HIMAGELIST hImages    = (HIMAGELIST)oCComboBoxEx.SendMessage ( CBEM_GETIMAGELIST );
+    const int        nImages    = hImages ? ::ImageList_GetImageCount ( hImages ) : c_nMaxImage + 1;
+    try
+    {
+      bValidated = Ex_Parse ( oItemCombo, nImages, oState ) && Ex_Capture ( oCComboBoxEx, oPrevious );
+    }
+    catch_pP2Pevent_Cancel
+    catch_pCException_Cancel
+    catch_ALL_Cancel
+    if ( !bValidated )
+      return -1;
+    oCComboBoxEx.SetRedraw ( FALSE );
+    const bool bApplied = Ex_Apply ( oCComboBoxEx, oState );
+    if ( !bApplied )
+      Ex_Apply ( oCComboBoxEx, oPrevious );
+    oCComboBoxEx.SetRedraw ( TRUE );
+    oCComboBoxEx.Invalidate ( );
+    return bApplied ? (int)oState.vEntries.size() : -1;
+}

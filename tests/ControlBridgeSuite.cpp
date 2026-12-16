@@ -57,6 +57,8 @@
 #include "../CRangeCtrl_Ext.h"
 #include "../CDateCtrl_Ext.h"
 #include "../CRichEditCtrl_Ext.h"
+#include "../CHotKeyCtrl_Ext.h"
+#include "../CIPAddressCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -3404,6 +3406,244 @@ static void RichPair_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// CComboBoxEx_Serialise / CComboBoxEx_Deserialise
+// ---------------------------------------------------------------------------
+
+static std::vector<CString> ComboExSnapshot ( CComboBoxEx& o )
+{
+    std::vector<CString> vLines;
+    std::vector<TCHAR>   vText ( 4096 );
+    CString str;
+    for ( int i = 0; i < o.GetCount(); i++ )
+    {
+      COMBOBOXEXITEM it = { };
+      it.mask       = CBEIF_TEXT | CBEIF_LPARAM | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE | CBEIF_OVERLAY | CBEIF_INDENT;
+      it.iItem      = i;
+      it.pszText    = vText.data ( );
+      it.cchTextMax = (int)vText.size ( );
+      o.GetItem ( &it );
+      str.Format ( _T("|%llu|%d|%d|%d|%d"), (unsigned long long)(DWORD_PTR)it.lParam
+                 , it.iImage, it.iSelectedImage, it.iOverlay, it.iIndent );
+      vLines.push_back ( it.pszText + str );
+    }
+    str.Format ( _T("current %d"), o.GetCurSel() );
+    vLines.push_back ( str );
+    return vLines;
+}
+static bool MakeComboEx ( CComboBoxEx& o, ControlHost& oHost, UINT nID )
+{ return o.Create ( WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(0, 0, 200, 200), oHost.Parent(), nID ) != FALSE; }
+static void AddComboEx ( CComboBoxEx& o, LPCTSTR lpszText, DWORD_PTR dwData, int nImage, int nSelected, int nOverlay, int nIndent )
+{
+    COMBOBOXEXITEM it = { };
+    it.mask           = CBEIF_TEXT | CBEIF_LPARAM | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE | CBEIF_OVERLAY | CBEIF_INDENT;
+    it.iItem          = -1;
+    it.pszText        = const_cast<LPTSTR>( lpszText );
+    it.lParam         = (LPARAM)dwData;
+    it.iImage         = nImage;
+    it.iSelectedImage = nSelected;
+    it.iOverlay       = nOverlay;
+    it.iIndent        = nIndent;
+    o.InsertItem ( &it );
+}
+
+static void ComboExPair_Cases()
+{
+    TF_CASE("image combo pair: round trip, idempotence, replace and input untouched")
+    {
+        ControlHost oHost;
+        CComboBoxEx oFrom, oTo;
+        CImageList  oImages;
+        TF_CHECK(oImages.Create ( 16, 16, ILC_COLOR24, 5, 1 ) != FALSE);
+        oImages.SetImageCount ( 5 );
+        TF_CHECK(MakeComboEx(oFrom, oHost, 2501) && MakeComboEx(oTo, oHost, 2502));
+        oFrom.SetImageList ( &oImages );
+        oTo.SetImageList ( &oImages );
+        const CString strLong ( _T('y'), 700 );
+        AddComboEx ( oFrom, _T("root"), 10, 0, 1, 0, 0 );
+        AddComboEx ( oFrom, _T("child"), 0x7FFFFFFF, 4, 4, 2, 3 );
+        AddComboEx ( oFrom, _T(""), 0, -1, -1, 0, 0 );
+        AddComboEx ( oFrom, strLong, 13, 2, 2, 0, 1 );
+        oFrom.SetCurSel ( 1 );
+        for ( int i = 0; i < 6; i++ )
+          AddComboEx ( oTo, _T("old"), i, 3, 3, 1, 5 );
+        oTo.SetCurSel ( 5 );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        TF_CHECK_EQ(CComboBoxEx_Serialise(oFrom, oBody), 4);
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CComboBoxEx_Deserialise(oTo, oBody), 4);
+        const std::vector<CString> vTo = ComboExSnapshot ( oTo );
+        TF_CHECK(vTo == ComboExSnapshot(oFrom));
+        TF_CHECK(vTo.size() == 5 && vTo[1] == _T("child|2147483647|4|4|2|3") && vTo[4] == _T("current 1"));
+        TF_CHECK(vTo.size() == 5 && vTo[3] == strLong + _T("|13|2|2|0|1"));
+        TF_CHECK_EQ(CComboBoxEx_Deserialise(oTo, oBody), 4);
+        TF_CHECK(ComboExSnapshot(oTo) == vTo);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        TF_CHECK_EQ(CComboBoxEx_Deserialise(oTo, P3PmsgItem ( L"Combo", P3PmsgData() )), 0);
+        TF_CHECK_EQ(oTo.GetCount(), 0);
+
+        // Each reads the other's body
+        CComboBox oPlain;
+        TF_CHECK(MakeCombo(oPlain, oHost, 2503));
+        TF_CHECK_EQ(CComboBox_Deserialise(oPlain, oBody), 4);
+        TF_CHECK_EQ(oPlain.GetCurSel(), 1);
+        TF_CHECK(CComboBox_Serialise(oPlain, oBody) == 4 && CComboBoxEx_Deserialise(oTo, oBody) == 4);
+        TF_CHECK(ComboExSnapshot(oTo)[1] == _T("child|2147483647|-1|-1|0|0"));
+    }
+
+    TF_CASE("image combo pair: rejection (image past the list, overlay, indent, types, selection)")
+    {
+        ControlHost oHost;
+        CComboBoxEx oTo;
+        CImageList  oImages;
+        TF_CHECK(oImages.Create ( 16, 16, ILC_COLOR24, 5, 1 ) != FALSE);
+        oImages.SetImageCount ( 5 );
+        TF_CHECK(MakeComboEx(oTo, oHost, 2502));
+        oTo.SetImageList ( &oImages );
+        AddComboEx ( oTo, _T("keep"), 1, 3, 3, 1, 5 );
+        oTo.SetCurSel ( 0 );
+        const std::vector<CString> vKept = ComboExSnapshot ( oTo );
+        auto Body = []( LPCWSTR lpszAttr, const P3PmsgData& oValue, bool bOnEntry )
+        {
+            P3PmsgItem b ( L"Combo", P3PmsgData() ), e ( L"two", P3PmsgData((INT32)2) );
+            if ( bOnEntry )
+              e.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            b.r_Desc() += P3PmsgItem ( L"one", P3PmsgData((INT32)1) );
+            b.r_Desc() += e;
+            if ( !bOnEntry )
+              b.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            return b;
+        };
+        auto Refused = [&]( const P3PmsgItem& b )
+        { return CComboBoxEx_Deserialise ( oTo, b ) == -1 && ComboExSnapshot ( oTo ) == vKept; };
+        TF_CHECK(Refused(Body(L"v",      P3PmsgData((INT32)2),   false)));
+        TF_CHECK(Refused(Body(L"CurSel", P3PmsgData((INT32)2),   false)));
+        TF_CHECK(Refused(Body(L"CurSel", P3PmsgData((INT32)-2),  false)));
+        TF_CHECK(Refused(Body(L"img",    P3PmsgData((INT32)5),   true)));
+        TF_CHECK(Refused(Body(L"img",    P3PmsgData((INT32)-2),  true)));
+        TF_CHECK(Refused(Body(L"img",    P3PmsgData(L"1"),       true)));
+        TF_CHECK(Refused(Body(L"simg",   P3PmsgData((INT32)5),   true)));
+        TF_CHECK(Refused(Body(L"ovl",    P3PmsgData((INT32)16),  true)));
+        TF_CHECK(Refused(Body(L"ind",    P3PmsgData((INT32)256), true)));
+        TF_CHECK(Refused(Body(L"ind",    P3PmsgData((INT32)-1),  true)));
+        TF_CHECK_EQ(CComboBoxEx_Deserialise(oTo, Body(L"img", P3PmsgData((INT32)4), true)), 2);
+        TF_CHECK(ComboExSnapshot(oTo)[1] == _T("two|2|4|4|0|0"));  // simg follows img
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CHotKeyCtrl, CIPAddressCtrl, and CNetAddressCtrl through the edit pair
+// ---------------------------------------------------------------------------
+
+static void EntryPair_Cases()
+{
+    TF_CASE("hot key pair: round trip, replace, rejection and input untouched")
+    {
+        ControlHost oHost;
+        CHotKeyCtrl oFrom, oTo;
+        TF_CHECK(oFrom.Create ( WS_CHILD, CRect(0, 0, 100, 20), oHost.Parent(), 2601 ) != FALSE);
+        TF_CHECK(oTo.Create   ( WS_CHILD, CRect(0, 0, 100, 20), oHost.Parent(), 2602 ) != FALSE);
+        auto Key = []( CHotKeyCtrl& o ) { return (int)o.SendMessage ( HKM_GETHOTKEY ); };
+        P3PmsgItem oBody ( L"Key", P3PmsgData() );
+        // Ctrl+Shift+A, Alt+Insert, F5, none
+        for ( int w : { 0x0341, 0x0C2D, 0x0074, 0x0000 } )
+        {
+          oFrom.SendMessage ( HKM_SETHOTKEY, w );
+          TF_CHECK(CHotKeyCtrl_Serialise(oFrom, oBody));
+          const std::string strBefore = BodyImage ( oBody );
+          TF_CHECK(CHotKeyCtrl_Deserialise(oTo, oBody) && CHotKeyCtrl_Deserialise(oTo, oBody));
+          TF_CHECK_EQ(Key(oTo), w);
+          TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        }
+        oTo.SendMessage ( HKM_SETHOTKEY, 0x0241 );
+        auto Refused = [&]( LPCWSTR lpszName, const P3PmsgData& oValue )
+        {
+            P3PmsgItem b ( L"Key", P3PmsgData() );
+            SetAttrInt ( b, L"Key", 'B' );
+            b.r_Attr().DeclareItem ( lpszName, oValue, true );
+            return !CHotKeyCtrl_Deserialise ( oTo, b ) && Key ( oTo ) == 0x0241;
+        };
+        TF_CHECK(Refused(L"v",    P3PmsgData((INT32)2)));
+        TF_CHECK(Refused(L"Key",  P3PmsgData((INT32)256)));
+        TF_CHECK(Refused(L"Key",  P3PmsgData((INT32)-1)));
+        TF_CHECK(Refused(L"Key",  P3PmsgData(L"B")));
+        TF_CHECK(Refused(L"Mods", P3PmsgData((INT32)16)));
+        TF_CHECK(CHotKeyCtrl_Deserialise(oTo, P3PmsgItem ( L"Key", P3PmsgData() )));
+        TF_CHECK_EQ(Key(oTo), 0);
+    }
+
+    TF_CASE("IP address pair: round trip, blank, half typed, rejection and input untouched")
+    {
+        ControlHost    oHost;
+        CIPAddressCtrl oFrom, oTo;
+        TF_CHECK(oFrom.Create ( WS_CHILD, CRect(0, 0, 150, 24), oHost.Parent(), 2611 ) != FALSE);
+        TF_CHECK(oTo.Create   ( WS_CHILD, CRect(0, 0, 150, 24), oHost.Parent(), 2612 ) != FALSE);
+        P3PmsgItem oBody ( L"Address", P3PmsgData() );
+        for ( DWORD dw : { 0xC0A80132ul, 0x00000000ul, 0xFFFFFFFFul, 0x0A000102ul } )
+        {
+          oFrom.SetAddress ( dw );
+          TF_CHECK(CIPAddressCtrl_Serialise(oFrom, oBody));
+          const std::string strBefore = BodyImage ( oBody );
+          TF_CHECK(CIPAddressCtrl_Deserialise(oTo, oBody) && CIPAddressCtrl_Deserialise(oTo, oBody));
+          DWORD dwTo = 1;
+          TF_CHECK_EQ((int)oTo.GetAddress ( dwTo ), 4);
+          TF_CHECK_EQ(dwTo, dw);
+          TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        }
+        // Blank is not 0.0.0.0
+        oFrom.ClearAddress ( );
+        TF_CHECK(CIPAddressCtrl_Serialise(oFrom, oBody) && CIPAddressCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(oTo.IsBlank());
+        // One field typed: not an address yet
+        ::SendMessage ( ::GetWindow ( oFrom.m_hWnd, GW_CHILD ), WM_CHAR, '7', 0 );
+        P3PmsgItem oHalf ( L"Address", P3PmsgData() );
+        TF_CHECK(!CIPAddressCtrl_Serialise(oFrom, oHalf));
+        TF_CHECK(!oHalf.IsAttributed());
+
+        oTo.SetAddress ( 0x0A0B0C0D );
+        auto Refused = [&]( const P3PmsgData& oValue )
+        {
+            P3PmsgItem b ( L"Address", P3PmsgData() );
+            b.r_Attr().DeclareItem ( L"Address", oValue, true );
+            DWORD dw = 0;
+            return !CIPAddressCtrl_Deserialise ( oTo, b ) && oTo.GetAddress ( dw ) == 4 && dw == 0x0A0B0C0D;
+        };
+        for ( LPCWSTR lpsz : { L"1.2.3", L"1.2.3.4.5", L"1.2.3.256", L"1.2.3.", L".1.2.3", L"1..2.3", L"01.2.3.4", L"1.2.3.4 "
+                             , L"1.2.3.x", L"1,2,3,4", L"1.2.3.0004", L"host", L"1.2.3.-4", L"111.222.111.2222", L"." } )
+          TF_CHECK(Refused(P3PmsgData(lpsz)));
+        TF_CHECK(Refused(P3PmsgData((INT32)5)));
+        oTo.SetFieldRange ( 0, 10, 20 );
+        TF_CHECK(Refused(P3PmsgData(L"192.168.1.1")));             // the program's own range
+        // The same over a half typed address, which is put back as it was
+        oTo.ClearAddress ( );
+        ::SetWindowText ( ::GetWindow ( oTo.m_hWnd, GW_CHILD ), _T("7") );
+        CString strHalf, strAfter;
+        oTo.GetWindowText ( strHalf );
+        P3PmsgItem oOutside ( L"Address", P3PmsgData() );
+        oOutside.r_Attr().DeclareItem ( L"Address", P3PmsgData(L"192.168.1.1"), true );
+        TF_CHECK(!CIPAddressCtrl_Deserialise(oTo, oOutside));
+        oTo.GetWindowText ( strAfter );
+        TF_CHECK(strAfter == strHalf && !oTo.IsBlank());
+        TF_CHECK(CIPAddressCtrl_Deserialise(oTo, P3PmsgItem ( L"Address", P3PmsgData() )));
+        TF_CHECK(oTo.IsBlank());
+    }
+
+    TF_CASE("network address: the edit pair serves it")
+    {
+        ControlHost     oHost;
+        CNetAddressCtrl oFrom, oTo;
+        TF_CHECK(oFrom.Create ( WS_CHILD, CRect(0, 0, 150, 24), oHost.Parent(), 2621 ) != FALSE);
+        TF_CHECK(oTo.Create   ( WS_CHILD, CRect(0, 0, 150, 24), oHost.Parent(), 2622 ) != FALSE);
+        oFrom.SetWindowText ( _T("fe80::1") );
+        P3PmsgItem oBody ( L"Edit", P3PmsgData() );
+        TF_CHECK_EQ(CEdit_Serialise(oFrom, oBody), 7);
+        TF_CHECK_EQ(CEdit_Deserialise(oTo, oBody), 7);
+        CString str;
+        oTo.GetWindowText ( str );
+        TF_CHECK(str == _T("fe80::1"));
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -3422,4 +3662,6 @@ void RunControlBridgeSuite()
     RangePair_Cases();
     DatePair_Cases();
     RichPair_Cases();
+    ComboExPair_Cases();
+    EntryPair_Cases();
 }

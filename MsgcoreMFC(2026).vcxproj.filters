@@ -84,6 +84,12 @@
     <ClCompile Include="CButton_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CHotKeyCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CIPAddressCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CListBox_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -209,6 +215,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CButton_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CHotKeyCtrl_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CIPAddressCtrl_Ext.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CListBox_Ext.h">
