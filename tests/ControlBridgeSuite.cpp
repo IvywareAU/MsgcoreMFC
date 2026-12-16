@@ -52,6 +52,7 @@
 #include "../CProgressCtrl_Ext.h"
 #include "../CButton_Ext.h"
 #include "../CListBox_Ext.h"
+#include "../CTreeCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -1977,6 +1978,364 @@ static void ListBoxPair_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// CTreeCtrl_Serialise / CTreeCtrl_Deserialise
+// ---------------------------------------------------------------------------
+
+// One line per item, at every level: everything the layout carries, read
+// back from the control, with whether the item is showing (in an open branch)
+static std::vector<CString> TreeSnapshot ( CTreeCtrl& oTree )
+{
+    std::vector<CString> vLines;
+    std::vector<std::pair<HTREEITEM, int>> vStack;
+    for ( HTREEITEM h = oTree.GetRootItem(); h || !vStack.empty(); )
+    {
+      if ( !h )
+      {
+        h = oTree.GetNextSiblingItem ( vStack.back().first );
+        vStack.pop_back ( );
+        continue;
+      }
+      bool bShowing = true;
+      for ( HTREEITEM hUp = oTree.GetParentItem(h); hUp; hUp = oTree.GetParentItem(hUp) )
+        if ( !( oTree.GetItemState(hUp, TVIS_EXPANDED) & TVIS_EXPANDED ) )
+          bShowing = false;
+      CRect oRect;                         // the control's own view of it must agree
+      if ( ( oTree.GetItemRect(h, &oRect, FALSE) != FALSE ) != bShowing )
+        vLines.push_back ( _T("the control does not agree on what is showing") );
+      TVITEM oItem = { };
+      oItem.mask   = TVIF_HANDLE | TVIF_CHILDREN;
+      oItem.hItem  = h;
+      oTree.GetItem ( &oItem );
+      CString str;
+      str.Format ( _T("%d|%s|%llu|%d|%d|%d|%d|%d"), (int)vStack.size(), (LPCTSTR)oTree.GetItemText(h)
+                 , (unsigned long long)oTree.GetItemData(h), bShowing ? 1 : 0
+                 , ( oTree.GetItemState(h, TVIS_EXPANDED) & TVIS_EXPANDED ) ? 1 : 0
+                 , oTree.GetSelectedItem() == h ? 1 : 0
+                 , (int)( oTree.GetItemState(h, TVIS_STATEIMAGEMASK) >> 12 ), oItem.cChildren ? 1 : 0 );
+      vLines.push_back ( str );
+      vStack.push_back ( { h, 0 } );
+      h = oTree.GetChildItem ( h );
+    }
+    return vLines;
+}
+
+// TVS_CHECKBOXES goes in after Create: the documented way, which makes the
+// control build its check box images
+static bool MakeTree ( CTreeCtrl& oTree, ControlHost& oHost, UINT nID, DWORD dwExtra = 0, CWnd *pParent = nullptr )
+{
+    if ( !oTree.Create ( WS_CHILD | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | ( dwExtra & ~TVS_CHECKBOXES )
+                       , CRect(0, 0, 200, 200), pParent ? pParent : oHost.Parent(), nID ) )
+      return false;
+    return !( dwExtra & TVS_CHECKBOXES ) || oTree.ModifyStyle ( 0, TVS_CHECKBOXES );
+}
+
+struct TreeItems { HTREEITEM hB, hA, hA1, hA2, hA2x, hLazy; };
+
+static HTREEITEM AddTreeItem ( CTreeCtrl& oTree, LPCTSTR lpszText, DWORD_PTR dwData, HTREEITEM hParent = TVI_ROOT )
+{
+    HTREEITEM h = oTree.InsertItem ( lpszText, hParent, TVI_LAST );
+    oTree.SetItemData ( h, dwData );
+    return h;
+}
+
+// Not in alphabetical order, with a duplicate and an empty text, one item
+// data above 32 bits in a 64-bit build, an open branch holding a closed one,
+// and an item whose children have not been loaded
+static TreeItems FillTree ( CTreeCtrl& oTree )
+{
+    const DWORD_PTR dwWide = sizeof(DWORD_PTR) == 8 ? (DWORD_PTR)0x123456789AULL : 0xFEDCBA98u;
+    TreeItems t;
+    t.hB    = AddTreeItem ( oTree, _T("b"), 10 );
+    t.hA    = AddTreeItem ( oTree, _T("a"), dwWide );
+    t.hA1   = AddTreeItem ( oTree, _T("b"), 0,  t.hA );
+    t.hA2   = AddTreeItem ( oTree, _T(""),  12, t.hA );
+    t.hA2x  = AddTreeItem ( oTree, _T("deep"), 13, t.hA2 );
+    t.hLazy = AddTreeItem ( oTree, _T("later"), 14 );
+    TVITEM oItem    = { };
+    oItem.mask      = TVIF_HANDLE | TVIF_CHILDREN;
+    oItem.hItem     = t.hLazy;
+    oItem.cChildren = 1;
+    oTree.SetItem ( &oItem );
+    oTree.Expand ( t.hA, TVE_EXPAND );
+    return t;
+}
+
+// A parent that counts what the tree tells it, and can refuse a selection
+class TreeParent : public CWnd
+{
+public:
+    int  m_nExpanding = 0, m_nSelChanged = 0;
+    bool m_bRefuse    = false;
+protected:
+    virtual BOOL OnNotify ( WPARAM, LPARAM lParam, LRESULT *pResult ) override
+    {
+        const UINT nCode = reinterpret_cast<NMHDR *>( lParam )->code;
+        if ( nCode == TVN_ITEMEXPANDING )
+          ++m_nExpanding;
+        if ( nCode == TVN_SELCHANGED )
+          ++m_nSelChanged;
+        *pResult = nCode == TVN_SELCHANGING && m_bRefuse;
+        return TRUE;
+    }
+};
+
+static void TreePair_Cases()
+{
+    TF_CASE("tree pair: round trip (structure, data, open branches, selection, unloaded children)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oFrom, oTo;
+        TF_CHECK(MakeTree(oFrom, oHost, 1901) && MakeTree(oTo, oHost, 1902));
+        const TreeItems t = FillTree ( oFrom );
+        oFrom.SelectItem ( t.hA1 );
+        P3PmsgItem oBody ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oFrom, oBody), 6);
+        TF_CHECK_EQ(CControl_ChildCount(oBody), 3);                // the roots only
+        TF_CHECK_EQ(AttrInt(oBody, L"v"), CTreeCtrl_LayoutVersion);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 6);
+        TF_CHECK_EQ((int)oTo.GetCount(), 6);
+        const std::vector<CString> vTo = TreeSnapshot ( oTo );
+        TF_CHECK(vTo == TreeSnapshot(oFrom));
+        // Spelled out, so that the two snapshots cannot be wrong alike
+        TF_CHECK_EQ((int)vTo.size(), 6);
+        TF_CHECK(vTo.size() == 6 && vTo[0] == _T("0|b|10|1|0|0|0|0"));
+        TF_CHECK(vTo.size() == 6 && vTo[2] == _T("1|b|0|1|0|1|0|0"));      // selected, showing
+        TF_CHECK(vTo.size() == 6 && vTo[3] == _T("1||12|1|0|0|0|1"));      // a closed branch
+        TF_CHECK(vTo.size() == 6 && vTo[4] == _T("2|deep|13|0|0|0|0|0"));  // and what it hides
+        TF_CHECK(vTo.size() == 6 && vTo[5] == _T("0|later|14|1|0|0|0|1")); // still has its button
+    }
+
+    TF_CASE("tree pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oFrom, oTo;
+        TF_CHECK(MakeTree(oFrom, oHost, 1901) && MakeTree(oTo, oHost, 1902));
+        const TreeItems t = FillTree ( oFrom );
+        oFrom.SelectItem ( t.hB );
+        P3PmsgItem oBody ( L"Tree", P3PmsgData() );
+        CTreeCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 6);
+        const std::vector<CString> vOnce = TreeSnapshot ( oTo );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 6);
+        TF_CHECK(TreeSnapshot(oTo) == vOnce);
+        // Serialising into the same item again replaces it
+        oFrom.DeleteItem ( t.hA2 );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 4);
+        TF_CHECK(TreeSnapshot(oTo) == TreeSnapshot(oFrom));
+        TF_CHECK_EQ((int)oBody.r_Attr().GetCount(), 1);            // v
+    }
+
+    TF_CASE("tree pair: replace (existing content is gone; an empty body clears)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oFrom, oTo, oEmpty;
+        TF_CHECK(MakeTree(oFrom, oHost, 1901) && MakeTree(oTo, oHost, 1902) && MakeTree(oEmpty, oHost, 1903));
+        FillTree ( oFrom );                                        // nothing selected
+        HTREEITEM hOld = AddTreeItem ( oTo, _T("old"), 1 );
+        oTo.SelectItem ( AddTreeItem ( oTo, _T("old"), 2, hOld ) );
+        P3PmsgItem oBody ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oFrom, oBody), 6);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 6);
+        TF_CHECK(TreeSnapshot(oTo) == TreeSnapshot(oFrom));
+        TF_CHECK(oTo.GetSelectedItem() == nullptr);
+
+        P3PmsgItem oBodyEmpty ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oEmpty, oBodyEmpty), 0);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBodyEmpty), 0);
+        TF_CHECK_EQ((int)oTo.GetCount(), 0);
+    }
+
+    TF_CASE("tree pair: rejection (newer @v, bad types at depth, two selected, checks on a plain tree)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oTo;
+        TF_CHECK(MakeTree(oTo, oHost, 1902));
+        const TreeItems t = FillTree ( oTo );
+        oTo.SelectItem ( t.hA1 );
+        const std::vector<CString> vKept = TreeSnapshot ( oTo );
+
+        // root > child; the attribute goes on the body, or on the CHILD
+        auto Body = []( LPCWSTR lpszAttr, const P3PmsgData& oValue, bool bOnItem, const P3PmsgData& oData )
+        {
+            P3PmsgItem b ( L"Tree", P3PmsgData() ), r ( L"root", P3PmsgData((INT32)1) ), c ( L"child", oData );
+            if ( bOnItem )
+              c.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            r.r_Desc() += c;
+            b.r_Desc() += r;
+            if ( !bOnItem )
+              b.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            return b;
+        };
+        const P3PmsgData oOne ( (INT32)1 ), oZero ( (INT32)0 ), oText ( L"1" );
+        auto Refused = [&]( const P3PmsgItem& b )
+        {
+            return CTreeCtrl_Deserialise ( oTo, b ) == -1 && TreeSnapshot ( oTo ) == vKept &&
+                   oTo.GetSelectedItem() == t.hA1;                 // the very same items: never touched
+        };
+        TF_CHECK(Refused(Body(L"v",    P3PmsgData((INT32)2), false, oOne)));
+        TF_CHECK(Refused(Body(L"v",    oZero, false, oOne)));
+        TF_CHECK(Refused(Body(L"exp",  oText, true,  oOne)));
+        TF_CHECK(Refused(Body(L"sel",  oText, true,  oOne)));
+        TF_CHECK(Refused(Body(L"chk",  oText, true,  oOne)));
+        TF_CHECK(Refused(Body(L"more", oText, true,  oOne)));
+        TF_CHECK(Refused(Body(L"chk",  oOne,  true,  oOne)));      // no check boxes here
+        TF_CHECK(Refused(Body(L"chk",  P3PmsgData((INT32)-1), true, oOne)));
+        TF_CHECK(Refused(Body(L"exp",  oOne,  true,  P3PmsgData(2.5))));   // item data of the wrong type
+        {
+          P3PmsgItem b = Body ( L"sel", oOne, true, oOne );        // a second selected item
+          P3PmsgItem e ( L"two", P3PmsgData((INT32)2) );
+          SetAttrInt ( e, L"sel", 1 );
+          b.r_Desc() += e;
+          TF_CHECK(Refused(b));
+        }
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, Body(L"chk", oZero, true, oOne)), 2);
+    }
+
+    TF_CASE("tree pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oFrom, oTo;
+        TF_CHECK(MakeTree(oFrom, oHost, 1901) && MakeTree(oTo, oHost, 1902));
+        oFrom.SelectItem ( FillTree ( oFrom ).hA1 );
+        P3PmsgItem oBody ( L"Tree", P3PmsgData() );
+        CTreeCtrl_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 6);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        P3PmsgItem oBare ( L"Tree", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBare), 0);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed() && !oBare.IsDescendant());
+    }
+
+    TF_CASE("tree pair: check boxes (ticked, no box, out of range, and a box the layout has no value for)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oFrom, oTo, oPlain;
+        TF_CHECK(MakeTree(oFrom, oHost, 1901, TVS_CHECKBOXES) && MakeTree(oTo, oHost, 1902, TVS_CHECKBOXES)
+              && MakeTree(oPlain, oHost, 1903));
+        const TreeItems t = FillTree ( oFrom );
+        oFrom.SetCheck ( t.hA2x );
+        oFrom.SetItemState ( t.hB, INDEXTOSTATEIMAGEMASK(0), TVIS_STATEIMAGEMASK );
+        P3PmsgItem oBody ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oFrom, oBody), 6);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), 6);
+        const std::vector<CString> vKept = TreeSnapshot ( oTo );
+        TF_CHECK(vKept == TreeSnapshot(oFrom));
+        TF_CHECK(vKept.size() == 6 && vKept[0] == _T("0|b|10|1|0|0|0|0"));        // no box
+        TF_CHECK(vKept.size() == 6 && vKept[2] == _T("1|b|0|1|0|0|1|0"));         // unchecked
+        TF_CHECK(vKept.size() == 6 && vKept[4] == _T("2|deep|13|0|0|0|2|0"));     // checked
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oPlain, oBody), -1);
+        TF_CHECK_EQ((int)oPlain.GetCount(), 0);
+        for ( int nCheck : { -2, 2 } )
+        {
+          P3PmsgItem b ( L"Tree", P3PmsgData() ), e ( L"one", P3PmsgData((INT32)1) );
+          SetAttrInt ( e, L"chk", nCheck );
+          b.r_Desc() += e;
+          TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, b), -1);
+        }
+        TF_CHECK(TreeSnapshot(oTo) == vKept);
+        // A plain body in a check box tree is all unchecked
+        FillTree ( oPlain );
+        P3PmsgItem oPlainBody ( L"Tree", P3PmsgData() );
+        CTreeCtrl_Serialise ( oPlain, oPlainBody );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oPlainBody), 6);
+        TF_CHECK(!oTo.GetCheck(oTo.GetRootItem()));
+        TF_CHECK_EQ((int)( oTo.GetItemState(oTo.GetRootItem(), TVIS_STATEIMAGEMASK) >> 12 ), 1);
+        // A third state (TVS_EX_PARTIALCHECKBOXES) is not guessed at
+        oFrom.SetItemState ( t.hA1, INDEXTOSTATEIMAGEMASK(3), TVIS_STATEIMAGEMASK );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oFrom, oBody), -1);
+    }
+
+    TF_CASE("tree pair: the program's parent (nothing to load, a hidden selection, a refused one)")
+    {
+        ControlHost oHost;
+        TreeParent  oParent;
+        CTreeCtrl   oTo;
+        TF_CHECK(oParent.CreateEx ( 0, AfxRegisterWndClass(0), _T(""), WS_CHILD, CRect(0, 0, 300, 300)
+                                  , oHost.Parent(), 1904 ) != FALSE);
+        TF_CHECK(MakeTree(oTo, oHost, 1905, 0, &oParent));
+        // Selected two levels down, and no branch above it says exp
+        P3PmsgItem b ( L"Tree", P3PmsgData() ), r ( L"r", P3PmsgData((INT32)1) ), m ( L"m", P3PmsgData((INT32)2) )
+                 , c ( L"c", P3PmsgData((INT32)3) ), other ( L"other", P3PmsgData((INT32)4) )
+                 , hidden ( L"hidden", P3PmsgData((INT32)5) );
+        SetAttrInt ( c, L"sel", 1 );
+        other.r_Desc() += hidden;
+        m.r_Desc() += c;
+        r.r_Desc() += other;
+        r.r_Desc() += m;
+        b.r_Desc() += r;
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, b), 5);
+        TF_CHECK(oTo.GetItemText(oTo.GetSelectedItem()) == _T("c"));
+        const std::vector<CString> v = TreeSnapshot ( oTo );
+        TF_CHECK(v.size() == 5 && v[0] == _T("0|r|1|1|1|0|0|1"));
+        TF_CHECK(v.size() == 5 && v[1] == _T("1|other|4|1|0|0|0|1"));  // not above it: stays closed
+        TF_CHECK(v.size() == 5 && v[3] == _T("1|m|2|1|1|0|0|1"));
+        TF_CHECK(v.size() == 5 && v[4] == _T("2|c|3|1|0|1|0|0"));
+        TF_CHECK_EQ(oParent.m_nExpanding, 0);                      // so nothing is loaded twice
+        TF_CHECK_EQ(oParent.m_nSelChanged, 1);
+
+        // The parent will not have the new selection: the old contents return
+        oTo.SelectItem ( nullptr );
+        const std::vector<CString> vKept = TreeSnapshot ( oTo );
+        oParent.m_bRefuse = true;
+        P3PmsgItem b2 ( L"Tree", P3PmsgData() ), e ( L"new", P3PmsgData((INT32)9) );
+        SetAttrInt ( e, L"sel", 1 );
+        b2.r_Desc() += e;
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, b2), -1);
+        TF_CHECK(TreeSnapshot(oTo) == vKept);
+    }
+
+    TF_CASE("tree pair: the limits (64 levels and 65,535 items pass, one more of either does not)")
+    {
+        ControlHost oHost;
+        CTreeCtrl   oDeep, oTo, oMany;
+        TF_CHECK(MakeTree(oDeep, oHost, 1901) && MakeTree(oTo, oHost, 1902) && MakeTree(oMany, oHost, 1903));
+        HTREEITEM h = TVI_ROOT;
+        for ( int i = 0; i < CTreeCtrl_SerialiseMaxDepth; i++ )
+          h = AddTreeItem ( oDeep, _T("d"), i, h );
+        P3PmsgItem oBody ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oDeep, oBody), CTreeCtrl_SerialiseMaxDepth);
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBody), CTreeCtrl_SerialiseMaxDepth);
+        TF_CHECK(TreeSnapshot(oTo) == TreeSnapshot(oDeep));
+        const std::vector<CString> vKept = TreeSnapshot ( oTo );
+        P3PmsgItem oTooDeep ( L"Tree", P3PmsgData() ), oRoot ( L"root", P3PmsgData() );
+        oRoot.r_Desc() = oBody.r_Desc();                           // the same chain, one level down
+        oTooDeep.r_Desc() += oRoot;
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oTooDeep), -1);
+        TF_CHECK(TreeSnapshot(oTo) == vKept);
+        AddTreeItem ( oDeep, _T("d"), 64, h );
+        P3PmsgItem oOut ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oDeep, oOut), -1);
+        TF_CHECK(!oOut.IsAttributed() && !oOut.IsDescendant());
+
+        // 255 branches of 256, and the branches themselves: 65,535
+        oMany.SetRedraw ( FALSE );
+        for ( int i = 0; i < 255; i++ )
+        {
+          const HTREEITEM hBranch = AddTreeItem ( oMany, _T("branch"), i );
+          for ( int j = 0; j < 256; j++ )
+            oMany.InsertItem ( _T("leaf"), hBranch, TVI_FIRST );
+        }
+        const ULONGLONG nStart = ::GetTickCount64 ( );
+        P3PmsgItem oBig ( L"Tree", P3PmsgData() );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oMany, oBig), CTreeCtrl_SerialiseMax);
+        const ULONGLONG nWritten = ::GetTickCount64 ( );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBig), CTreeCtrl_SerialiseMax);
+        printf ( "    65,535 items: written in %llu ms, read and applied in %llu ms\n"
+               , nWritten - nStart, ::GetTickCount64 ( ) - nWritten );
+        TF_CHECK_EQ((int)oTo.GetCount(), CTreeCtrl_SerialiseMax);
+        oBig.r_Desc() += P3PmsgItem ( L"one more", P3PmsgData((INT32)1) );
+        TF_CHECK_EQ(CTreeCtrl_Deserialise(oTo, oBig), -1);
+        TF_CHECK_EQ((int)oTo.GetCount(), CTreeCtrl_SerialiseMax);
+        AddTreeItem ( oMany, _T("one more"), 1 );
+        TF_CHECK_EQ(CTreeCtrl_Serialise(oMany, oOut), -1);
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -1989,4 +2348,5 @@ void RunControlBridgeSuite()
     ButtonPair_Cases();
     RadioGroup_Cases();
     ListBoxPair_Cases();
+    TreePair_Cases();
 }

@@ -19,6 +19,7 @@
 
 #pragma   once
 #include "MsgcoreMFC.h"
+#include "Msgexception.h"
 
 //  Callback functions for movement of item data
 typedef LPARAM(*fptrCTreeCtrl_MoveItem)(CTreeCtrl* pTreeCtrl, HTREEITEM hItemSource, HTREEITEM hItemDest);
@@ -69,3 +70,57 @@ class MsgcoreMFC_EXT SafeBoldItem
       HTREEITEM  m_hItemBold;
       HTREEITEM  m_hItemRestore;
 };
+
+//
+//  CTreeCtrl serialisation
+//  NOTES: The body layout.  The item's own name and data are the caller's.
+//           Desc  one item per root of the tree, in display order; each has
+//                 its children in its own Desc, in the same form
+//                   name = item text
+//                   data = item data, as CComboBox_Serialise writes it
+//                   Attr exp  = non-zero when the branch is open (INT32);
+//                               ignored on an item without children
+//                        sel  = non-zero for the selected item (INT32); at
+//                               most one.  The branches above it are opened,
+//                               whatever their exp says: a tree control
+//                               cannot select an item it does not show
+//                        chk  = 0 unchecked, 1 checked, -1 no check box
+//                               (INT32); absent reads as 0
+//                        more = non-zero for an item with no children here
+//                               but a button to open it (INT32): its
+//                               children have not been loaded.  Ignored on
+//                               an item that has children
+//           Attr  v    = layout version (INT32), CTreeCtrl_LayoutVersion;
+//                        absent reads as 1, newer is rejected
+//       : Not carried: images, bold and cut states, and the scroll position.
+//         After a restore every item shows the control's default image.
+//       : chk is for a TVS_CHECKBOXES tree.  A body with a non-zero chk is
+//         rejected by any other, and a tree that shows a state image other
+//         than those two (the TVS_EX_ partial, dimmed and exclusion boxes)
+//         is refused by CTreeCtrl_Serialise (-1).
+//       : CTreeCtrl_Deserialise REPLACES the control's contents, so every
+//         HTREEITEM the program kept is no longer valid.  It keeps the
+//         body's order, validates the whole body before touching the
+//         control, and never writes to the body.  It returns the number of
+//         items applied, at every level, or -1 when the body is rejected, or
+//         when the program refuses the selection (TVN_SELCHANGING); the
+//         control then has its previous contents (as new items).
+//       : CTreeCtrl_Serialise returns the number of items written, or -1
+//         when the body could not be built; it must not then be used.  It
+//         writes only the items the tree holds: it opens nothing.
+//       : Branches are opened without TVN_ITEMEXPANDING, so a program that
+//         loads children on demand does not add them a second time.  The
+//         selection is reported (TVN_SELCHANGED) as any other is.
+//       : NOT for a tree whose item data is memory the program frees in
+//         TVN_DELETEITEM.  The old items are deleted, so it would be freed,
+//         and the number in the body is put back as it stands.
+//       : More than CTreeCtrl_SerialiseMax items in all, or items nested
+//         deeper than CTreeCtrl_SerialiseMaxDepth (a root is at depth 1),
+//         are refused by both functions.
+constexpr int CTreeCtrl_SerialiseMax      = 65535;
+constexpr int CTreeCtrl_SerialiseMaxDepth = 64;
+constexpr int CTreeCtrl_LayoutVersion     = 1;
+MsgcoreMFC_EXT int
+CTreeCtrl_Serialise   ( CTreeCtrl& oCTreeCtrl, P3PmsgItem& oItemTree );
+MsgcoreMFC_EXT int
+CTreeCtrl_Deserialise ( CTreeCtrl& oCTreeCtrl, const P3PmsgItem& oItemTree );
