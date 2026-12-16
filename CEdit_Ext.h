@@ -42,6 +42,9 @@ CEdit_GetCaretOrds ( CEdit& oCEdit, int& nColumn, int& nRow );
 //                            Absent reads as empty: the body describes the
 //                            whole control (rule 1), so no Text clears it.
 //                            Multi-line text keeps the control's CR LF.
+//                            One longer than 32,767 characters, the most a
+//                            Msgcore string holds, is several Text items in
+//                            order.
 //       : CEdit_Serialise REFUSES a password field (ES_PASSWORD): it
 //         returns -1 and leaves the body as it was.  A body may cross
 //         machines, and a password must never be written into one.

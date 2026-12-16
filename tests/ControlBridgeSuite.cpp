@@ -56,6 +56,7 @@
 #include "../CTabCtrl_Ext.h"
 #include "../CRangeCtrl_Ext.h"
 #include "../CDateCtrl_Ext.h"
+#include "../CRichEditCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -3089,6 +3090,320 @@ static void DatePair_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// CRichEditCtrl_Serialise / CRichEditCtrl_Deserialise
+// ---------------------------------------------------------------------------
+
+static DWORD CALLBACK RichOut ( DWORD_PTR dw, LPBYTE p, LONG n, LONG *pn )
+{ reinterpret_cast<std::string *>( dw )->append ( (const char *)p, n ); *pn = n; return 0; }
+static std::string RichRtf ( CRichEditCtrl& o )
+{
+    std::string str;
+    EDITSTREAM  e = { (DWORD_PTR)&str, 0, &RichOut };
+    o.StreamOut ( SF_RTF, e );
+    return str;
+}
+static CString RichText ( CRichEditCtrl& o ) { CString str; o.GetWindowText ( str ); return str; }
+static DWORD RichEffects ( CRichEditCtrl& o, int nFirst, int nLast )
+{
+    CHARRANGE    oWas;
+    CHARFORMAT2  cf = { };
+    cf.cbSize = sizeof(cf);
+    o.GetSel ( oWas );
+    o.SetSel ( nFirst, nLast );
+    o.GetSelectionCharFormat ( cf );
+    o.SetSel ( oWas );
+    return cf.dwEffects & cf.dwMask & ( CFE_BOLD | CFE_ITALIC | CFE_UNDERLINE | CFE_STRIKEOUT );
+}
+static void RichFormat ( CRichEditCtrl& o, int nFirst, int nLast, DWORD dwEffects )
+{
+    CHARFORMAT2 cf = { };
+    cf.cbSize    = sizeof(cf);
+    cf.dwMask    = CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_COLOR | CFM_SIZE | CFM_FACE;
+    cf.dwEffects = dwEffects;
+    cf.crTextColor = RGB(200, 10, 30);
+    cf.yHeight   = 360;
+    _tcscpy_s ( cf.szFaceName, _T("Courier New") );
+    o.SetSel ( nFirst, nLast );
+    o.SetSelectionCharFormat ( cf );
+}
+// Text, selection, read-only: everything but the formatting
+static CString RichSnapshot ( CRichEditCtrl& o )
+{
+    CHARRANGE oSel;
+    o.GetSel ( oSel );
+    CString str;
+    str.Format ( _T("|%ld|%ld|%d"), oSel.cpMin, oSel.cpMax, ( o.GetStyle() & ES_READONLY ) ? 1 : 0 );
+    return RichText ( o ) + str;
+}
+static bool MakeRich ( CRichEditCtrl& o, ControlHost& oHost, UINT nID, DWORD dwExtra = 0 )
+{ return o.Create ( WS_CHILD | ES_MULTILINE | dwExtra, CRect(0, 0, 300, 200), oHost.Parent(), nID ) != FALSE; }
+
+static P3PmsgItem RichBody ( LPCWSTR lpszText, const std::string& strRtf )
+{
+    P3PmsgItem b ( L"Rich", P3PmsgData() );
+    if ( lpszText )
+      b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(lpszText) );
+    b.r_Desc() += P3PmsgItem ( L"Rtf", P3PmsgData(strRtf.data(), strRtf.size(), VBLockData_BLOB32) );
+    return b;
+}
+
+static void RichPair_Cases()
+{
+    TF_CASE("rich edit pair: plain text (round trip, idempotence, replace, formatting left behind)")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oFrom, oTo;
+        TF_CHECK(AfxInitRichEdit5() != FALSE);
+        TF_CHECK(MakeRich(oFrom, oHost, 2401) && MakeRich(oTo, oHost, 2402));
+        oFrom.SetWindowText ( _T("first\r\nsecond \u00e9 \u4e2d\r\nthird") );
+        RichFormat ( oFrom, 0, 5, CFE_BOLD );
+        oFrom.SetSel ( 2, 9 );                                     // "rst", the line end, "sec"
+        oFrom.SetReadOnly ( );
+        P3PmsgItem oBody ( L"Rich", P3PmsgData() );
+        const int nLength = RichText(oFrom).GetLength();
+        TF_CHECK_EQ(CRichEditCtrl_Serialise(oFrom, oBody), nLength);
+        TF_CHECK_EQ(CControl_ChildCount(oBody), 1);                // Text, and no Rtf
+        TF_CHECK_EQ(AttrInt(oBody, L"Sel"), 2);
+        TF_CHECK_EQ(AttrInt(oBody, L"SelEnd"), 10);                // CR LF counts two here
+        oTo.SetWindowText ( _T("old old") );
+        RichFormat ( oTo, 0, -1, CFE_BOLD | CFE_ITALIC );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody), nLength);
+        TF_CHECK(RichSnapshot(oTo) == RichSnapshot(oFrom));
+        TF_CHECK_EQ(RichEffects(oTo, 0, -1), 0ul);                 // the old formatting is gone too
+        TF_CHECK(!oTo.CanUndo());
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody), nLength);
+        TF_CHECK(RichSnapshot(oTo) == RichSnapshot(oFrom));
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, P3PmsgItem ( L"Rich", P3PmsgData() )), 0);
+        TF_CHECK(RichSnapshot(oTo) == _T("|0|0|0"));
+    }
+
+    TF_CASE("rich edit pair: text that looks like RTF stays text")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oTo;
+        TF_CHECK(MakeRich(oTo, oHost, 2402));
+        const CString strTrick ( _T("{\\rtf1\\ansi {\\b bold}{\\field{\\*\\fldinst HYPERLINK \"http://a.example\"}{\\fldrslt b}}}") );
+        P3PmsgItem b ( L"Rich", P3PmsgData() );
+        b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((LPCWSTR)strTrick) );
+        for ( BOOL bFormatting : { FALSE, TRUE } )
+        {
+          TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, b, bFormatting), strTrick.GetLength());
+          TF_CHECK(RichText(oTo) == strTrick);
+        }
+    }
+
+    TF_CASE("rich edit pair: formatting travels only when both ends ask for it")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oFrom, oTo;
+        TF_CHECK(MakeRich(oFrom, oHost, 2401) && MakeRich(oTo, oHost, 2402));
+        oFrom.SetWindowText ( _T("bold italic caf\u00e9 \U0001F600\r\nbullet\r\ncentre\ttab") );
+        RichFormat ( oFrom, 0, 4, CFE_BOLD );
+        RichFormat ( oFrom, 5, 11, CFE_ITALIC | CFE_UNDERLINE );
+        PARAFORMAT2 pf = { };
+        pf.cbSize     = sizeof(pf);
+        pf.dwMask     = PFM_NUMBERING | PFM_OFFSET;
+        pf.wNumbering = PFN_BULLET;
+        pf.dxOffset   = 200;
+        int nAt = oFrom.LineIndex ( 1 );
+        oFrom.SetSel ( nAt, nAt + 1 );
+        oFrom.SetParaFormat ( pf );
+        pf.dwMask     = PFM_ALIGNMENT;
+        pf.wAlignment = PFA_CENTER;
+        nAt = oFrom.LineIndex ( 2 );
+        oFrom.SetSel ( nAt, nAt + 1 );
+        oFrom.SetParaFormat ( pf );
+        P3PmsgItem oBody ( L"Rich", P3PmsgData() );
+        const int nLength = RichText(oFrom).GetLength();
+        TF_CHECK_EQ(CRichEditCtrl_Serialise(oFrom, oBody, TRUE), nLength);
+        TF_CHECK_EQ(CControl_ChildCount(oBody), 2);                // the control's own RTF passes the check
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, TRUE), nLength);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        TF_CHECK(RichSnapshot(oTo) == RichSnapshot(oFrom));
+        TF_CHECK_EQ(RichEffects(oTo, 0, 4), (DWORD)CFE_BOLD);
+        TF_CHECK_EQ(RichEffects(oTo, 5, 11), (DWORD)( CFE_ITALIC | CFE_UNDERLINE ));
+        oTo.SetSel ( oTo.LineIndex ( 1 ), oTo.LineIndex ( 1 ) + 1 );
+        oTo.GetParaFormat ( pf );
+        TF_CHECK_EQ((int)pf.wNumbering, (int)PFN_BULLET);
+        oTo.SetSel ( oTo.LineIndex ( 2 ), oTo.LineIndex ( 2 ) + 1 );
+        oTo.GetParaFormat ( pf );
+        TF_CHECK_EQ((int)pf.wAlignment, (int)PFA_CENTER);
+        // The reader did not ask: the text alone
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody), nLength);
+        TF_CHECK(RichText(oTo) == RichText(oFrom));
+        TF_CHECK_EQ(RichEffects(oTo, 0, 4), 0ul);
+
+        // A link goes as its text, and takes no other formatting down with it
+        oFrom.SetWindowText ( _T("") );
+        oFrom.SendMessage ( EM_AUTOURLDETECT, TRUE, 0 );
+        oFrom.SetWindowText ( _T("see http://a.example/x now") );
+        RichFormat ( oFrom, 0, 3, CFE_BOLD );
+        TF_CHECK(RichRtf(oFrom).find("\\field") != std::string::npos);   // there is one to drop
+        TF_CHECK(CRichEditCtrl_Serialise(oFrom, oBody, TRUE) > 0);
+        TF_CHECK_EQ(CControl_ChildCount(oBody), 2);
+        TF_CHECK(CRichEditCtrl_Deserialise(oTo, oBody, TRUE) > 0);
+        TF_CHECK(RichText(oTo) == RichText(oFrom));
+        TF_CHECK_EQ(RichEffects(oTo, 0, 3), (DWORD)CFE_BOLD);
+        TF_CHECK(RichRtf(oTo).find("\\field") == std::string::npos);
+    }
+
+    TF_CASE("rich edit pair: hostile and broken formatting is refused, the control untouched")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oTo;
+        TF_CHECK(MakeRich(oTo, oHost, 2402));
+        oTo.SetWindowText ( _T("keep this") );
+        RichFormat ( oTo, 0, 4, CFE_BOLD );
+        oTo.SetSel ( 1, 3 );
+        const CString     strKept = RichSnapshot ( oTo );
+        const std::string strRtf  = RichRtf ( oTo );
+        auto Refused = [&]( const std::string& str )
+        {
+            return CRichEditCtrl_Deserialise ( oTo, RichBody ( L"x", str ), TRUE ) == -1 &&
+                   RichSnapshot ( oTo ) == strKept && RichRtf ( oTo ) == strRtf;
+        };
+        static const char* const aHostile[] =
+        {
+          "{\\rtf1 a{\\object\\objemb{\\*\\objclass Package}{\\*\\objdata 0105}}b}"
+        , "{\\rtf1 a{\\*\\objdata 0105}b}"
+        , "{\\rtf1 a{\\pict\\wmetafile8 0100}b}"
+        , "{\\rtf1 {\\field{\\*\\fldinst HYPERLINK \"http://evil.example\"}{\\fldrslt http://bank.example}}}"
+        , "{\\rtf1 {\\*\\unknown x}}"
+        , "{\\rtf1 {\\* \\generator x}}"
+        , "{\\rtf1 \\bin5 abcde}"
+        , "{\\rtf1 \\v hidden}"
+        , "{\\rtf1 \\trowd\\cellx100 a\\cell\\row}"
+        , "{\\rtf1{\\fonttbl{\\f40000\\fnil A;}}a}"
+        , "{\\rtf1{\\fonttbl{\\f-1\\fnil A;}}a}"
+        , "{\\rtf1 \\cf9999 a}"
+        , "{\\rtf1 \\li99999999999999999999 a}"
+        , "{\\rtf1 \\fs- a}"
+        , "{\\rtf1 \\B a}"
+        , "{\\rtf1 \\bold a}"
+        , "{\\rtf1 \\'4}"
+        , "{\\rtf1 \\'zz}"
+        , "{\\rtf1 a"
+        , "{\\rtf1 a}}"
+        , "{\\rtf1 a}{\\object}"
+        , "{\\rtf1 a\\"
+        , "{\\rtf1 a\\|b}"
+        , "{\\rtf1 caf\xE9}"
+        , "{\\rtf1"
+        , "{\\rtf2 a}"
+        , "{\\rtf12 a}"
+        , "{\\urtf1 a}"
+        , " {\\rtf1 a}"
+        , "not rtf"
+        };
+        for ( const char *psz : aHostile )
+        {
+          const bool bRefused = Refused ( psz );
+          if ( !bRefused )
+            printf ( "    not refused: %s\n", psz );
+          TF_CHECK(bRefused);
+        }
+        TF_CHECK(Refused(std::string ( "{\\rtf1 a\0b}", 11 )));
+        TF_CHECK(Refused("{\\rtf1 " + std::string ( 32, '{' ) + std::string ( 32, '}' ) + "}"));
+        TF_CHECK(Refused("{\\rtf1 " + std::string ( CRichEditCtrl_MaxRtf, 'a' ) + "}"));
+        // The same body is harmless to a reader that takes no formatting
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, RichBody ( L"only text", aHostile[0] )), 9);
+        TF_CHECK(RichText(oTo) == _T("only text"));
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, RichBody ( nullptr, "{\\rtf1 a}" )), -1);   // no Text with it
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, RichBody ( nullptr, "{\\rtf1 a}" ), TRUE), -1);
+        TF_CHECK(RichText(oTo) == _T("only text"));
+        // And the edges that are allowed
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, RichBody ( L"a", "{\\rtf1\\ansi {\\b a}}\r\n" ), TRUE), 1);
+        TF_CHECK_EQ(RichEffects(oTo, 0, 1), (DWORD)CFE_BOLD);
+    }
+
+    TF_CASE("rich edit pair: rejection (newer @v, bad types, selection) and a password field")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oTo, oSecret;
+        TF_CHECK(MakeRich(oTo, oHost, 2402));
+        TF_CHECK(oSecret.Create ( WS_CHILD | ES_PASSWORD, CRect(0, 0, 100, 20), oHost.Parent(), 2403 ) != FALSE);
+        oTo.SetWindowText ( _T("keep") );
+        oTo.SetSel ( 1, 2 );
+        const CString strKept = RichSnapshot ( oTo );
+        auto Refused = [&]( LPCWSTR lpszAttr, const P3PmsgData& oValue )
+        {
+            P3PmsgItem b ( L"Rich", P3PmsgData() );
+            b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"abc") );
+            b.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            return CRichEditCtrl_Deserialise ( oTo, b ) == -1 && RichSnapshot ( oTo ) == strKept;
+        };
+        TF_CHECK(Refused(L"v",        P3PmsgData((INT32)2)));
+        TF_CHECK(Refused(L"Sel",      P3PmsgData((INT32)4)));
+        TF_CHECK(Refused(L"Sel",      P3PmsgData((INT32)-1)));
+        TF_CHECK(Refused(L"Sel",      P3PmsgData(L"1")));
+        TF_CHECK(Refused(L"SelEnd",   P3PmsgData((INT32)4)));
+        TF_CHECK(Refused(L"ReadOnly", P3PmsgData((INT32)2)));
+        P3PmsgItem b ( L"Rich", P3PmsgData() );
+        b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((INT32)5) );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, b), -1);
+        oSecret.SetWindowText ( _T("secret") );
+        P3PmsgItem oOut ( L"Rich", P3PmsgData() );
+        TF_CHECK_EQ(CRichEditCtrl_Serialise(oSecret, oOut, TRUE), -1);
+        TF_CHECK(!oOut.IsAttributed() && !oOut.IsDescendant());
+    }
+
+    TF_CASE("edit and rich edit pairs: texts over 32,767 characters, and each other's bodies")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oRich, oRich2;
+        CEdit         oEdit, oEdit2;
+        TF_CHECK(MakeRich(oRich, oHost, 2411) && MakeRich(oRich2, oHost, 2412));
+        TF_CHECK(oEdit.Create  ( WS_CHILD | ES_MULTILINE, CRect(0, 0, 200, 100), oHost.Parent(), 2413 ) != FALSE);
+        TF_CHECK(oEdit2.Create ( WS_CHILD | ES_MULTILINE, CRect(0, 0, 200, 100), oHost.Parent(), 2414 ) != FALSE);
+        oEdit.SetLimitText ( 2000000 );
+        oEdit2.SetLimitText ( 2000000 );
+        CString strLong;
+        for ( int i = 0; strLong.GetLength() < 100000; i++ )
+          strLong.AppendFormat ( _T("line %d\r\n"), i );
+        // A symbol of two units across the first cut
+        strLong = strLong.Left ( 32766 - ( strLong[32765] == _T('\r') ? 1 : 0 ) ) + _T("\U0001F600") + strLong.Mid ( 40000 );
+        oEdit.SetWindowText ( strLong );
+        oEdit.SetSel ( 50000, 50010 );
+        P3PmsgItem oBody ( L"Edit", P3PmsgData() );
+        TF_CHECK_EQ(CEdit_Serialise(oEdit, oBody), strLong.GetLength());
+        TF_CHECK(CControl_ChildCount(oBody) > 1);
+        TF_CHECK_EQ(CEdit_Deserialise(oEdit2, oBody), strLong.GetLength());
+        CString str;
+        oEdit2.GetWindowText ( str );
+        TF_CHECK(str == strLong);
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oRich, oBody), strLong.GetLength());
+        TF_CHECK(RichText(oRich) == strLong);
+        P3PmsgItem oRichBody ( L"Rich", P3PmsgData() );
+        TF_CHECK_EQ(CRichEditCtrl_Serialise(oRich, oRichBody, TRUE), strLong.GetLength());
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oRich2, oRichBody, TRUE), strLong.GetLength());
+        TF_CHECK(RichSnapshot(oRich2) == RichSnapshot(oRich));
+        TF_CHECK_EQ(CEdit_Deserialise(oEdit2, oRichBody), strLong.GetLength());
+        int nFirst = 0, nLast = 0;
+        oEdit2.GetSel ( nFirst, nLast );
+        TF_CHECK(nFirst == 50000 && nLast == 50010);               // through the rich edit and back
+        // One past the limit, both ways
+        // NOTES: In lines: Windows takes minutes to lay out a million
+        //        characters of one line in a plain edit control
+        CString strMost;
+        while ( strMost.GetLength() < CRichEditCtrl_MaxChars )
+          strMost += CString ( _T('m'), 62 ) + _T("\r\n");
+        strMost = strMost.Left ( CRichEditCtrl_MaxChars - 1 ) + _T("m");
+        oEdit.SetWindowText ( strMost );
+        TF_CHECK_EQ(CEdit_Serialise(oEdit, oBody), CRichEditCtrl_MaxChars);
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oRich, oBody), CRichEditCtrl_MaxChars);
+        oBody.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"m") );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oRich, oBody), -1);
+        TF_CHECK_EQ(CEdit_Deserialise(oEdit2, oBody), -1);
+        oRich.SetSel ( -1, -1 );
+        oRich.SendMessage ( EM_REPLACESEL, FALSE, (LPARAM)_T("m") );
+        TF_CHECK_EQ(CRichEditCtrl_Serialise(oRich, oRichBody), -1);
+        oEdit.SetWindowText ( strMost + _T("m") );
+        TF_CHECK_EQ(CEdit_Serialise(oEdit, oRichBody), -1);
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -3106,4 +3421,5 @@ void RunControlBridgeSuite()
     LongText_Cases();
     RangePair_Cases();
     DatePair_Cases();
+    RichPair_Cases();
 }

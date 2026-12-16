@@ -134,7 +134,8 @@ namespace
 //               Serialisation item; layout in CStatic_Ext.h
 //
 //  Returns:     int
-//               Characters of text written (0 for an image control)
+//               Characters of text written (0 for an image control), or
+//               -1 for a text too long for a body (nothing written)
 MsgcoreMFC_EXT int
 CStatic_Serialise ( CStatic& oCStatic, P3PmsgItem& oItemStatic )
 {
@@ -142,6 +143,8 @@ CStatic_Serialise ( CStatic& oCStatic, P3PmsgItem& oItemStatic )
     CString strText;
     if ( !bImageControl )
       oCStatic.GetWindowText ( strText );
+    if ( strText.GetLength() > CControl_TextMax )
+      return -1;
 
     // NOTES: Truncated only when there is something to truncate, for the
     //        reason CControl_ChildCount gives

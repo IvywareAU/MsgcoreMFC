@@ -57,7 +57,9 @@ CEdit_GetCaretOrds ( CEdit& oCEdit, int& nColumn, int& nRow )
 //
 //  Returns:     int
 //               Characters of text written, or
-//               -1 for a password field, with the body left as it was
+//               -1 for a password field or a text over
+//               CEdit_DeserialiseMaxChars, with the body left as it was, or
+//               when the body could not be built
 MsgcoreMFC_EXT int
 CEdit_Serialise ( CEdit& oCEdit, P3PmsgItem& oItemEdit )
 {
@@ -69,18 +71,27 @@ CEdit_Serialise ( CEdit& oCEdit, P3PmsgItem& oItemEdit )
     int nStart = 0, nEnd = 0;
     oCEdit.GetSel ( nStart, nEnd );
 
-    // NOTES: Truncated only when there is something to truncate, for the
-    //        reason CControl_ChildCount gives
-    if ( oItemEdit.IsDescendant() )
-      oItemEdit.r_Desc().Truncate ( );
-    LPCWSTR lpszText = strText;
-    oItemEdit.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(lpszText) );
-    oItemEdit.r_Attr().DeclareItem ( L"Sel",      P3PmsgData((INT32)nStart), true );
-    oItemEdit.r_Attr().DeclareItem ( L"SelEnd",   P3PmsgData((INT32)nEnd),   true );
-    oItemEdit.r_Attr().DeclareItem ( L"ReadOnly"
-                                   , P3PmsgData((INT32)((oCEdit.GetStyle() & ES_READONLY) ? 1 : 0)), true );
-    CControl_WriteLayoutVersion ( oItemEdit, CEdit_LayoutVersion );
-    return strText.GetLength ( );
+    if ( strText.GetLength() > CEdit_DeserialiseMaxChars )
+      return -1;
+
+    try
+    {
+      // NOTES: Truncated only when there is something to truncate, for the
+      //        reason CControl_ChildCount gives
+      if ( oItemEdit.IsDescendant() )
+        oItemEdit.r_Desc().Truncate ( );
+      CControl_WriteTextParts ( oItemEdit, strText );
+      oItemEdit.r_Attr().DeclareItem ( L"Sel",      P3PmsgData((INT32)nStart), true );
+      oItemEdit.r_Attr().DeclareItem ( L"SelEnd",   P3PmsgData((INT32)nEnd),   true );
+      oItemEdit.r_Attr().DeclareItem ( L"ReadOnly"
+                                     , P3PmsgData((INT32)((oCEdit.GetStyle() & ES_READONLY) ? 1 : 0)), true );
+      CControl_WriteLayoutVersion ( oItemEdit, CEdit_LayoutVersion );
+      return strText.GetLength ( );
+    }
+    catch_pP2Pevent_Cancel
+    catch_pCException_Cancel
+    catch_ALL_Cancel
+    return -1;
 }
 
 //
@@ -111,13 +122,9 @@ CEdit_Deserialise ( CEdit& oCEdit, const P3PmsgItem& oItemEdit )
       UINT uLimit = oCEdit.GetLimitText ( );
       int  nMax   = (int)( uLimit < (UINT)CEdit_DeserialiseMaxChars ? uLimit
                                                                     : (UINT)CEdit_DeserialiseMaxChars );
-      P3PmsgObject oText = CControl_FindChild ( oItemEdit, L"Text" );
-      if ( !oText.IsVoid() )
-      {
-        P3PmsgField oField ( oText );
-        if ( !CControl_ReadWstr ( oField.r_data(), strText, nMax ) )
-          return -1;
-      }
+      bool bText = false;
+      if ( !CControl_ReadTextParts ( oItemEdit, strText, nMax, bText ) )
+        return -1;
       const int nLength = strText.GetLength ( );
 
       // Selection: Sel absent reads as 0, SelEnd absent as Sel

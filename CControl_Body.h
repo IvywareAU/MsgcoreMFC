@@ -221,6 +221,59 @@ CControl_ReadText ( const P3PmsgItem& oItem, CString& strText )
 }
 
 //
+//  An edit control's text, as children named Text
+//  NOTES: One Text, or as many as a text over CControl_TextMax characters
+//         needs, in order.  A part never ends inside a surrogate pair
+//       : Throws, as Msgcore does, when the body cannot be built
+inline void
+CControl_WriteTextParts ( P3PmsgItem& oItem, const CString& strText )
+{
+    const int nLength = strText.GetLength ( );
+    int       nAt     = 0;
+    do
+    {
+      int nPart = min ( nLength - nAt, CControl_TextMax );
+      if ( nAt + nPart < nLength && IS_HIGH_SURROGATE ( strText[nAt+nPart-1] ) )
+        --nPart;
+      const CStringW strPart ( strText.Mid ( nAt, nPart ) );
+      oItem.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((LPCWSTR)strPart) );
+      nAt += nPart;
+    } while ( nAt < nLength );
+}
+
+//
+//  Reads a text written by CControl_WriteTextParts
+//
+//  Returns:     bool
+//               Valid flag: false when a part is not a wide string or the
+//               whole is longer than nMaxChars.  bPresent says whether there
+//               was any part; with none the text is empty
+inline bool
+CControl_ReadTextParts ( const P3PmsgItem& oItem, CString& strText, int nMaxChars, bool& bPresent )
+{
+    strText.Empty ( );
+    bPresent = false;
+    const int nCount = CControl_ChildCount ( oItem );
+    if ( nCount <= 0 )
+      return nCount == 0;
+    P3PmsgCurs oCurs ( oItem.r_Desc() );
+    for ( int i = 0; i < nCount; i++ )
+    {
+      if ( !oCurs.Goto ( i ) )
+        return false;
+      const P3PmsgItem& oPart = oCurs.r_item ( );
+      if ( wcscmp ( oPart.r_name().c_name(), L"Text" ) != 0 )
+        continue;
+      bPresent = true;
+      CString strPart;
+      if ( !CControl_ReadWstr ( oPart.r_data(), strPart, nMaxChars - strText.GetLength() ) )
+        return false;
+      strText += strPart;
+    }
+    return true;
+}
+
+//
 //  Finds a named child of an item without creating a Desc it does not have
 //  NOTES: Returns a void object when there is no such child
 inline P3PmsgObject

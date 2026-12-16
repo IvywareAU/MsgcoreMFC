@@ -31,7 +31,7 @@ CListCtrl_DeserialiseHeader ( m_oListCtrl, mgr.r_Desc()[L"columns"] );
 ## Status
 
 All four configurations build clean — zero errors and **zero warnings** from this project at `/W4`,
-under one C++ standard. The unit suites run green: 110 cases, 1076 checks. Version identity is
+under one C++ standard. The unit suites run green: 116 cases, 1187 checks. Version identity is
 4.0.0.0 and comes from a single header.
 
 The window-bound surface — anything taking a live control — can now be tested: `ControlBridgeSuite`
@@ -75,6 +75,8 @@ MsgcoreMFC_EXT BOOL CSliderCtrl_Serialise     ( CSliderCtrl&, P3PmsgItem& );  //
 MsgcoreMFC_EXT BOOL CSliderCtrl_Deserialise   ( CSliderCtrl&, const P3PmsgItem& );  // one layout, CRangeCtrl_Ext.h
 MsgcoreMFC_EXT BOOL CDateTimeCtrl_Serialise   ( CDateTimeCtrl&, P3PmsgItem& );      // CMonthCalCtrl_ too:
 MsgcoreMFC_EXT BOOL CDateTimeCtrl_Deserialise ( CDateTimeCtrl&, const P3PmsgItem& );  // one layout, CDateCtrl_Ext.h
+MsgcoreMFC_EXT int  CRichEditCtrl_Serialise   ( CRichEditCtrl&, P3PmsgItem&, BOOL bFormatting = FALSE );
+MsgcoreMFC_EXT int  CRichEditCtrl_Deserialise ( CRichEditCtrl&, const P3PmsgItem&, BOOL bFormatting = FALSE );
 MsgcoreMFC_EXT BOOL LOGBRUSH2LOGBRUSHcrx      ( const P3PmsgItem&, LPCTSTR );
 MsgcoreMFC_EXT BOOL LOGPEN2LOGPENcrx          ( const P3PmsgItem&, LPCTSTR );
 MsgcoreMFC_EXT BOOL LOGFONTcrxLocalise        ( LPCWSTR, P3PmsgField& );
@@ -86,7 +88,7 @@ state that reaches it needs no serialisation pass of its own. Column layouts, co
 `LOGPEN`, `LOGBRUSH` and `LOGFONT` descriptions and clipboard payloads are written as ordinary
 named fields, saved with the store, and read back verbatim.
 
-The bridge covers list controls, tree controls, tab controls, sliders, spin buttons, scroll bars, date pickers, month calendars, combo boxes, pens, brushes, fonts and the clipboard. The clipboard
+The bridge covers list controls, tree controls, tab controls, sliders, spin buttons, scroll bars, date pickers, month calendars, rich edits, combo boxes, pens, brushes, fonts and the clipboard. The clipboard
 path is the widest of them: it registers a private format, packs a `P3PmsgItem` into a `P2Piomage`
 and hands the global block to the clipboard, so a subtree copied out of one process pastes into
 another as structure rather than as text.
@@ -184,14 +186,14 @@ inside it. At run time a consumer of `MsgcoreMFC.dll` also needs `Msgcore.dll` b
 ```
 
 Builds and runs the unit suites against the `Debug|x64` DLL — **build the library first**, or the
-script will test the previous binary. 110 cases, 1076 checks, exit code 0 only when every check
+script will test the previous binary. 116 cases, 1187 checks, exit code 0 only when every check
 passed.
 
 | | |
 |---|---|
 | `MsgcoreMFCSuite.cpp` | The headless helpers: `CString_Ext`, `CRect_Ext`, `COleTime_Ext`, `CStringParser`. Two long-standing quirks are pinned deliberately so a tidy-up has to be intentional. |
 | `P2PmsgBridgeSuite.cpp` | The serialisation bridge end to end against a real `P2PmsgMgr` heap, including a `Save`/`Load` round trip. It asserts on the bytes that come back out, not on the return value — which is how it caught `LOGBRUSH2LOGBRUSHcrx` comparing its guard against the source type and therefore never converting anything. |
-| `ControlBridgeSuite.cpp` | The window-bound surface, on real controls that are children of a hidden window. `main()` calls `AfxWinInit` for it. Its first cases prove the harness itself works on the machine running it, so read them first in a failing run. Then the five standard tests for each save/restore pair: `CComboBox`, `CListCtrl` (content), `CListCtrl` (header), `CEdit`, `CStatic`, `CProgressCtrl`, `CButton`, the radio group, `CListBox` (with `CCheckListBox`), `CTreeCtrl`, and `CTabCtrl`, then texts longer than a Msgcore name in every pair that has them, the range pairs (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) and the date pairs (`CDateTimeCtrl`, `CMonthCalCtrl`). The runner links with a common controls 6 manifest dependency (as an MFC application does), and a harness case checks it took effect. The `CEdit` cases also check that a password field is never serialised; the `CStatic` cases use the system's own icons and bitmaps, so the suite needs no resources. |
+| `ControlBridgeSuite.cpp` | The window-bound surface, on real controls that are children of a hidden window. `main()` calls `AfxWinInit` for it. Its first cases prove the harness itself works on the machine running it, so read them first in a failing run. Then the five standard tests for each save/restore pair: `CComboBox`, `CListCtrl` (content), `CListCtrl` (header), `CEdit`, `CStatic`, `CProgressCtrl`, `CButton`, the radio group, `CListBox` (with `CCheckListBox`), `CTreeCtrl`, and `CTabCtrl`, then texts longer than a Msgcore name in every pair that has them, the range pairs (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`), the date pairs (`CDateTimeCtrl`, `CMonthCalCtrl`) and `CRichEditCtrl`, whose cases include hostile RTF. The runner links with a common controls 6 manifest dependency (as an MFC application does), and a harness case checks it took effect. The `CEdit` cases also check that a password field is never serialised; the `CStatic` cases use the system's own icons and bitmaps, so the suite needs no resources. |
 | `TestFramework.{h,cpp}` | Carried from Msgcore with the assertion macros deliberately identical. |
 
 ## Versioning
@@ -214,7 +216,7 @@ no release ever carried.
 
 | | |
 |---|---|
-| `C*_Ext.{h,cpp}` | Extensions over the MFC classes they are named for — `CBitmap`, `CBrush`, `CButton`, `CComboBox`, `CDC`, `CDialog`, `CEdit`, `CFont`, `CListBox` (with `CCheckListBox`), `CListCtrl`, `CMenu`, `COleTime`, `CProgressCtrl`, `CPen`, `CRect`, `CStatic` (with `CPictureBox`, moved from `CBitmap_Ext` in 4.0.0.0), `CString`, `CTabCtrl`, `CTime`, `CTreeCtrl`, `CView`, `CWnd`. `CRangeCtrl_Ext` holds `CSliderCtrl`, `CSpinButtonCtrl` and `CScrollBar`; `CDateCtrl_Ext` holds `CDateTimeCtrl` and `CMonthCalCtrl`. |
+| `C*_Ext.{h,cpp}` | Extensions over the MFC classes they are named for — `CBitmap`, `CBrush`, `CButton`, `CComboBox`, `CDC`, `CDialog`, `CEdit`, `CFont`, `CListBox` (with `CCheckListBox`), `CListCtrl`, `CMenu`, `COleTime`, `CProgressCtrl`, `CPen`, `CRect`, `CRichEditCtrl`, `CStatic` (with `CPictureBox`, moved from `CBitmap_Ext` in 4.0.0.0), `CString`, `CTabCtrl`, `CTime`, `CTreeCtrl`, `CView`, `CWnd`. `CRangeCtrl_Ext` holds `CSliderCtrl`, `CSpinButtonCtrl` and `CScrollBar`; `CDateCtrl_Ext` holds `CDateTimeCtrl` and `CMonthCalCtrl`. |
 | `CWndApp_Ext.{h,cpp}` | Extensions over `CWinApp`: per-user and machine-wide data file paths, the module folder, the active view, the user name, posting a URL to open, and pumping messages until the queue is empty. |
 | `Clipboard_Ext.{h,cpp}` | Private-format clipboard transport for `P3PmsgItem` subtrees. |
 | `CStringParser.{h,cpp}` | The family's own `CString` parser. |
