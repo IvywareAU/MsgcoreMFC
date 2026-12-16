@@ -5,8 +5,8 @@ that `../TargetcoreMFC/UiBinding.md` binds controls to Targetcore hubs.
 
 **Status:** phases 0 and 1 done (2026-12-13). Phase 2 started: items 1 to 4 (`CEdit`,
 `CStatic`, `CProgressCtrl`, `CButton`) done (2026-12-13) and items 5 to 7 (`CListBox` with
-`CCheckListBox`, `CTreeCtrl`, `CTabCtrl`) done (2026-12-16). The UiBinding adapters for items 1 to
-6 are in; the one for `CTabCtrl` is next.
+`CCheckListBox`, `CTreeCtrl`, `CTabCtrl`) done (2026-12-16), and their UiBinding adapters are in.
+Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) is next.
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
