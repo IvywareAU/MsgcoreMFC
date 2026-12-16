@@ -6,8 +6,8 @@ that `../TargetcoreMFC/UiBinding.md` binds controls to Targetcore hubs.
 **Status:** phases 0 and 1 done (2026-12-13). Phase 2 started: items 1 to 4 (`CEdit`,
 `CStatic`, `CProgressCtrl`, `CButton`) done (2026-12-13) and items 5 to 7 (`CListBox` with
 `CCheckListBox`, `CTreeCtrl`, `CTabCtrl`) done (2026-12-16), and their UiBinding adapters are in.
-Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) is done (2026-12-17), pairs and adapters.
-Item 9 (`CDateTimeCtrl`, `CMonthCalCtrl`) is next.
+Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) and item 9 (`CDateTimeCtrl`,
+`CMonthCalCtrl`) are done (2026-12-17), pairs and adapters. Item 10 (`CRichEditCtrl`) is next.
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
@@ -148,7 +148,7 @@ because driving them is the clearest use of the binding.
 | 6 | `CTreeCtrl` | Structure, item data, expanded state, selection | **Done 2026-12-16.** Layout in `CTreeCtrl_Ext.h`: one item per tree item, children nested in its own Desc, with `@exp`, `@sel`, `@chk` and `@more`. Limits: 64 levels and 65,535 items, checked before the control is touched and refused when writing too. `@more` keeps the button of an item whose children are not loaded yet, so a tree filled on demand still works after a restore. Branches are opened without `TVN_ITEMEXPANDING`, so such a program does not add its children twice. The branches above the selected item are always opened, because a tree control cannot select an item it does not show. Not carried: images, bold and cut states, scroll position. **Not for a tree whose item data is memory freed in `TVN_DELETEITEM`.** Eight cases in `ControlBridgeSuite`; the full 65,535 items take about 3 s to write and 0.7 s to apply in a Debug build. |
 | 7 | `CTabCtrl` | Tabs, item data, current tab | **Done 2026-12-16** (the pair). Layout in `CTabCtrl_Ext.h`: one item per tab, `@v` and `@CurSel` on the body; at most 1,024 tabs. Windows sends no notification when a program changes the tab, so the caller shows the page itself. A body with the tabs the control already has only moves the current tab, which keeps their images. Not for a control that called `SetItemExtra`. Five cases in `ControlBridgeSuite`. |
 | 8 | `CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar` | Range, position, page, line or base | **Done 2026-12-17.** One layout for the three, in `CRangeCtrl_Ext.h`, so a body from one is read by another. A range may run downwards for a spin button only. Base 16 is refused with a range that crosses zero, because Windows itself moves the position to one end there. Tick marks, slider selection and spin acceleration are not carried. Five cases in `ControlBridgeSuite`. |
-| 9 | `CDateTimeCtrl`, `CMonthCalCtrl` | Time or range through `COleTime_Ext`, format | |
+| 9 | `CDateTimeCtrl`, `CMonthCalCtrl` | Date, time, days selected, limits | **Done 2026-12-17.** One layout for the two, in `CDateCtrl_Ext.h`. Dates are `YYYYMMDD` integers as `COleTime_YYYYMMDD` writes them, times `HHMMSS`, with no time zone, so every reader shows the same day; a UTC time could show another. Limits are part of the state: a body without them takes them away. **The format is not carried:** Windows can set a picker's format but not report it. Four cases in `ControlBridgeSuite`. |
 | 10 | `CRichEditCtrl` | RTF or plain text through `EM_STREAMOUT` / `EM_STREAMIN` | RTF from the network is rich input. Add a size limit, a plain-text-only option, and default to plain text when receiving. |
 | 11 | `CComboBoxEx` | Items with images and indents, selection | Follows the fixed `CComboBox` pair |
 | 12 | `CHotKeyCtrl`, `CIPAddressCtrl`, `CNetAddressCtrl` | Key and modifiers; address | |

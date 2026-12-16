@@ -55,6 +55,7 @@
 #include "../CTreeCtrl_Ext.h"
 #include "../CTabCtrl_Ext.h"
 #include "../CRangeCtrl_Ext.h"
+#include "../CDateCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -2908,6 +2909,186 @@ static void RangePair_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// The date pairs: CDateTimeCtrl, CMonthCalCtrl (CDateCtrl_Ext)
+// ---------------------------------------------------------------------------
+
+// Read straight from the controls: date, time, until, least and most with times
+typedef std::vector<int> DateState;
+static int DateOf ( const SYSTEMTIME& st ) { return st.wYear * 10000 + st.wMonth * 100 + st.wDay; }
+static int TimeOf ( const SYSTEMTIME& st ) { return st.wHour * 10000 + st.wMinute * 100 + st.wSecond; }
+static SYSTEMTIME MakeTime ( int nDate, int nTime = 0 )
+{
+    SYSTEMTIME st = { (WORD)( nDate / 10000 ), (WORD)( nDate / 100 % 100 ), 0, (WORD)( nDate % 100 )
+                    , (WORD)( nTime / 10000 ), (WORD)( nTime / 100 % 100 ), (WORD)( nTime % 100 ), 0 };
+    return st;
+}
+static DateState DateSnapshot ( CDateTimeCtrl& o )
+{
+    SYSTEMTIME  st = { }, r[2] = { };
+    const DWORD dwState = DateTime_GetSystemtime ( o.m_hWnd, &st );
+    const DWORD dwRange = DateTime_GetRange ( o.m_hWnd, r );
+    return { dwState == GDT_VALID ? DateOf(st) : 0, dwState == GDT_VALID ? TimeOf(st) : 0
+           , ( dwRange & GDTR_MIN ) ? DateOf(r[0]) : 0, ( dwRange & GDTR_MIN ) ? TimeOf(r[0]) : 0
+           , ( dwRange & GDTR_MAX ) ? DateOf(r[1]) : 0, ( dwRange & GDTR_MAX ) ? TimeOf(r[1]) : 0 };
+}
+static DateState DateSnapshot ( CMonthCalCtrl& o )
+{
+    SYSTEMTIME s[2] = { }, r[2] = { };
+    if ( o.GetStyle() & MCS_MULTISELECT )
+      MonthCal_GetSelRange ( o.m_hWnd, s );
+    else
+    {
+      MonthCal_GetCurSel ( o.m_hWnd, s );
+      s[1] = s[0];
+    }
+    const DWORD dwRange = MonthCal_GetRange ( o.m_hWnd, r );
+    return { DateOf(s[0]), DateOf(s[1]), ( dwRange & GDTR_MIN ) ? DateOf(r[0]) : 0, ( dwRange & GDTR_MAX ) ? DateOf(r[1]) : 0 };
+}
+static bool MakeDate ( CDateTimeCtrl& o, CWnd *pParent, UINT nID, DWORD dwExtra = 0 )
+{ return o.Create ( WS_CHILD | dwExtra, CRect(0, 0, 200, 24), pParent, nID ) != FALSE; }
+static bool MakeDate ( CMonthCalCtrl& o, CWnd *pParent, UINT nID, DWORD dwExtra = 0 )
+{ return o.Create ( WS_CHILD | dwExtra, CRect(0, 0, 250, 200), pParent, nID ) != FALSE; }
+
+static P3PmsgItem DateBody ( std::initializer_list<std::pair<LPCWSTR, int>> vFields )
+{
+    P3PmsgItem b ( L"Date", P3PmsgData() );
+    for ( const auto& f : vFields )
+      SetAttrInt ( b, f.first, f.second );
+    return b;
+}
+
+static void DatePair_Cases()
+{
+    TF_CASE("date picker pair: round trip, idempotence and replace (date, time, limits, none)")
+    {
+        ControlHost   oHost;
+        CDateTimeCtrl oFrom, oTo;
+        TF_CHECK(MakeDate(oFrom, oHost.Parent(), 2301, DTS_SHOWNONE) && MakeDate(oTo, oHost.Parent(), 2302, DTS_SHOWNONE));
+        SYSTEMTIME st = MakeTime ( 20261217, 143005 ), r[2] = { MakeTime ( 20260101, 80000 ), MakeTime ( 20271231, 170000 ) };
+        DateTime_SetRange ( oFrom.m_hWnd, GDTR_MIN | GDTR_MAX, r );
+        TF_CHECK(DateTime_SetSystemtime ( oFrom.m_hWnd, GDT_VALID, &st ) != 0);
+        P3PmsgItem oBody ( L"Date", P3PmsgData() );
+        TF_CHECK(CDateTimeCtrl_Serialise(oFrom, oBody));
+        TF_CHECK_EQ(AttrInt(oBody, L"Date"), 20261217);
+        TF_CHECK_EQ(AttrInt(oBody, L"Time"), 143005);
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(DateSnapshot(oTo) == DateState({ 20261217, 143005, 20260101, 80000, 20271231, 170000 }));
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(DateSnapshot(oTo) == DateSnapshot(oFrom));
+        // Limits wholly clear of the old ones, then one limit, then none
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, DateBody ( { { L"Date", 19991231 }, { L"Least", 19990101 }, { L"Most", 20000101 } } )));
+        TF_CHECK(DateSnapshot(oTo) == DateState({ 19991231, 0, 19990101, 0, 20000101, 0 }));
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, DateBody ( { { L"Date", 20300228 }, { L"Least", 20300101 } } )));
+        TF_CHECK(DateSnapshot(oTo) == DateState({ 20300228, 0, 20300101, 0, 0, 0 }));
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, DateBody ( { { L"Date", 18000101 }, { L"Time", 235959 } } )));
+        TF_CHECK(DateSnapshot(oTo) == DateState({ 18000101, 235959, 0, 0, 0, 0 }));
+        // No date, into the same item, then out of it
+        DateTime_SetSystemtime ( oFrom.m_hWnd, GDT_NONE, &st );
+        TF_CHECK(CDateTimeCtrl_Serialise(oFrom, oBody));
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(DateSnapshot(oTo) == DateState({ 0, 0, 20260101, 80000, 20271231, 170000 }));
+        TF_CHECK(CDateTimeCtrl_Deserialise(oTo, P3PmsgItem ( L"Date", P3PmsgData() )));
+        TF_CHECK(DateSnapshot(oTo) == DateState({ 0, 0, 0, 0, 0, 0 }));
+    }
+
+    TF_CASE("month calendar pair: round trip, idempotence and replace (one day, several days, limits)")
+    {
+        ControlHost   oHost;
+        CMonthCalCtrl oOne, oOneTo, oMany, oManyTo;
+        TF_CHECK(MakeDate(oOne, oHost.Parent(), 2311) && MakeDate(oOneTo, oHost.Parent(), 2312)
+              && MakeDate(oMany, oHost.Parent(), 2313, MCS_MULTISELECT) && MakeDate(oManyTo, oHost.Parent(), 2314, MCS_MULTISELECT));
+        oMany.SetMaxSelCount ( 14 );
+        oManyTo.SetMaxSelCount ( 10 );
+        SYSTEMTIME st = MakeTime ( 20280229 ), r[2] = { MakeTime ( 20280101 ), MakeTime ( 20281231 ) };
+        MonthCal_SetRange ( oOne.m_hWnd, GDTR_MIN | GDTR_MAX, r );
+        TF_CHECK(MonthCal_SetCurSel ( oOne.m_hWnd, &st ) != 0);
+        P3PmsgItem oBody ( L"Date", P3PmsgData() );
+        TF_CHECK(CMonthCalCtrl_Serialise(oOne, oBody));
+        TF_CHECK(CMonthCalCtrl_Deserialise(oOneTo, oBody) && CMonthCalCtrl_Deserialise(oOneTo, oBody));
+        TF_CHECK(DateSnapshot(oOneTo) == DateState({ 20280229, 20280229, 20280101, 20281231 }));
+        TF_CHECK(CMonthCalCtrl_Deserialise(oManyTo, oBody));
+        TF_CHECK(DateSnapshot(oManyTo) == DateState({ 20280229, 20280229, 20280101, 20281231 }));
+        // Ten days, over the end of a year: the most the other one takes
+        SYSTEMTIME s[2] = { MakeTime ( 20261227 ), MakeTime ( 20270105 ) };
+        TF_CHECK(MonthCal_SetSelRange ( oMany.m_hWnd, s ) != 0);
+        TF_CHECK(CMonthCalCtrl_Serialise(oMany, oBody));
+        TF_CHECK(CMonthCalCtrl_Deserialise(oManyTo, oBody));
+        TF_CHECK(DateSnapshot(oManyTo) == DateState({ 20261227, 20270105, 0, 0 }));      // limits gone
+        const DateState oKeptOne = DateSnapshot ( oOneTo ), oKeptMany = DateSnapshot ( oManyTo );
+        TF_CHECK(!CMonthCalCtrl_Deserialise(oOneTo, oBody));                              // one day only
+        s[1] = MakeTime ( 20270106 );
+        MonthCal_SetSelRange ( oMany.m_hWnd, s );
+        CMonthCalCtrl_Serialise ( oMany, oBody );
+        TF_CHECK(!CMonthCalCtrl_Deserialise(oManyTo, oBody));                             // eleven
+        TF_CHECK(!CMonthCalCtrl_Deserialise(oOneTo, P3PmsgItem ( L"Date", P3PmsgData() )));
+        TF_CHECK(DateSnapshot(oOneTo) == oKeptOne && DateSnapshot(oManyTo) == oKeptMany);
+    }
+
+    TF_CASE("date pairs: rejection (newer @v, bad types, dates that do not exist, outside the limits)")
+    {
+        ControlHost   oHost;
+        CDateTimeCtrl oPicker;
+        CMonthCalCtrl oCalendar;
+        TF_CHECK(MakeDate(oPicker, oHost.Parent(), 2321) && MakeDate(oCalendar, oHost.Parent(), 2322, MCS_MULTISELECT));
+        const P3PmsgItem oGood = DateBody ( { { L"Date", 20260615 }, { L"Least", 20260601 }, { L"Most", 20260630 } } );
+        TF_CHECK(CDateTimeCtrl_Deserialise(oPicker, oGood) && CMonthCalCtrl_Deserialise(oCalendar, oGood));
+        const DateState oKeptP = DateSnapshot ( oPicker ), oKeptC = DateSnapshot ( oCalendar );
+        auto Refused = [&]( const P3PmsgItem& b )
+        {
+            return !CDateTimeCtrl_Deserialise ( oPicker, b ) && DateSnapshot ( oPicker ) == oKeptP &&
+                   !CMonthCalCtrl_Deserialise ( oCalendar, b ) && DateSnapshot ( oCalendar ) == oKeptC;
+        };
+        TF_CHECK(Refused(DateBody ( { { L"Date", 20260615 }, { L"v", 2 } } )));
+        for ( int nDate : { 20260229, 20260431, 20261301, 20260001, 20260100, 17520913, 16010101, 100000101, -20260101, 5 } )
+          TF_CHECK(Refused(DateBody ( { { L"Date", nDate } } )));
+        TF_CHECK(Refused(DateBody ( { { L"Date", 20260615 }, { L"Least", 20260616 } } )));
+        TF_CHECK(Refused(DateBody ( { { L"Date", 20260615 }, { L"Most", 20260614 } } )));
+        TF_CHECK(Refused(DateBody ( { { L"Date", 20260615 }, { L"Most", 20260230 } } )));
+        TF_CHECK(Refused(DateBody ( { } )));                       // no date, and neither can show none
+        {
+          P3PmsgItem b ( L"Date", P3PmsgData() );
+          b.r_Attr().DeclareItem ( L"Date", P3PmsgData(L"20260615"), true );
+          TF_CHECK(Refused(b));
+        }
+        for ( int nTime : { 240000, 126000, 120060, -1 } )
+          TF_CHECK(!CDateTimeCtrl_Deserialise(oPicker, DateBody ( { { L"Date", 20260615 }, { L"Time", nTime } } )));
+        TF_CHECK(!CDateTimeCtrl_Deserialise(oPicker, DateBody ( { { L"Date", 20260615 }, { L"Time", 120000 }
+                                                                , { L"Most", 20260615 }, { L"MostTime", 115959 } } )));
+        TF_CHECK(!CMonthCalCtrl_Deserialise(oCalendar, DateBody ( { { L"Date", 20260615 }, { L"Until", 20260614 } } )));
+        TF_CHECK(DateSnapshot(oPicker) == oKeptP && DateSnapshot(oCalendar) == oKeptC);
+        // The ends the controls do show
+        for ( int nDate : { 17520914, 99991231 } )
+        {
+          TF_CHECK(CDateTimeCtrl_Deserialise(oPicker, DateBody ( { { L"Date", nDate } } )));
+          TF_CHECK_EQ(DateSnapshot(oPicker)[0], nDate);
+          TF_CHECK(CMonthCalCtrl_Deserialise(oCalendar, DateBody ( { { L"Date", nDate } } )));
+          TF_CHECK_EQ(DateSnapshot(oCalendar)[0], nDate);
+        }
+    }
+
+    TF_CASE("date pairs: input untouched, and one body serves both")
+    {
+        ControlHost   oHost;
+        CDateTimeCtrl oPicker;
+        CMonthCalCtrl oCalendar;
+        TF_CHECK(MakeDate(oPicker, oHost.Parent(), 2331) && MakeDate(oCalendar, oHost.Parent(), 2332));
+        const P3PmsgItem b = DateBody ( { { L"Date", 20261217 }, { L"Time", 91500 } } );
+        const std::string strBefore = BodyImage ( b );
+        TF_CHECK(CDateTimeCtrl_Deserialise(oPicker, b) && CMonthCalCtrl_Deserialise(oCalendar, b));
+        TF_CHECK_EQ(BodyImage(b), strBefore);
+        TF_CHECK_EQ(DateSnapshot(oCalendar)[0], 20261217);
+        P3PmsgItem oOut ( L"Date", P3PmsgData() );
+        TF_CHECK(CMonthCalCtrl_Serialise(oCalendar, oOut) && CDateTimeCtrl_Deserialise(oPicker, oOut));
+        TF_CHECK(DateSnapshot(oPicker) == DateState({ 20261217, 0, 0, 0, 0, 0 }));
+        const P3PmsgItem oBare ( L"Date", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK(!CDateTimeCtrl_Deserialise(oPicker, oBare) && !CMonthCalCtrl_Deserialise(oCalendar, oBare));
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed() && !oBare.IsDescendant());
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -2924,4 +3105,5 @@ void RunControlBridgeSuite()
     TabPair_Cases();
     LongText_Cases();
     RangePair_Cases();
+    DatePair_Cases();
 }

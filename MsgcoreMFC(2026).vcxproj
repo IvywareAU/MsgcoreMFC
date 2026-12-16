@@ -316,6 +316,7 @@
     <ClCompile Include="CButton_Ext.cpp" />
     <ClCompile Include="CListBox_Ext.cpp" />
     <ClCompile Include="CProgressCtrl_Ext.cpp" />
+    <ClCompile Include="CDateCtrl_Ext.cpp" />
     <ClCompile Include="CRangeCtrl_Ext.cpp" />
     <ClCompile Include="CStatic_Ext.cpp" />
     <ClCompile Include="CTabCtrl_Ext.cpp" />
@@ -362,6 +363,7 @@
     <ClInclude Include="CButton_Ext.h" />
     <ClInclude Include="CListBox_Ext.h" />
     <ClInclude Include="CProgressCtrl_Ext.h" />
+    <ClInclude Include="CDateCtrl_Ext.h" />
     <ClInclude Include="CRangeCtrl_Ext.h" />
     <ClInclude Include="CStatic_Ext.h" />
     <ClInclude Include="CTabCtrl_Ext.h" />

@@ -48,8 +48,8 @@
 //  _Deserialise, CStatic_Serialise/_Deserialise, CProgressCtrl_
 //  Serialise/_Deserialise, the CButton and radio group pairs, CListBox_
 //  Serialise/_Deserialise, CTreeCtrl_Serialise/_Deserialise and CTabCtrl_
-//  Serialise/_Deserialise, the CSliderCtrl, CSpinButtonCtrl and CScrollBar
-//  pairs (FixMe.md phases 1 and 2), and CPictureBox moved to CStatic_Ext with its exported
+//  Serialise/_Deserialise, the CSliderCtrl, CSpinButtonCtrl, CScrollBar,
+//  CDateTimeCtrl and CMonthCalCtrl pairs (FixMe.md phases 1 and 2), and CPictureBox moved to CStatic_Ext with its exported
 //  names unchanged.  Pairs added after 4.0.0.0 is tagged take a minor bump each
 //  (4.1, 4.2, ...).
 //
