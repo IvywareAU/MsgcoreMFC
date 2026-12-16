@@ -74,36 +74,8 @@ CBitmap_Copy2memDC ( CWnd *pCWnd, RECT *pRECT );
 MsgcoreMFC_EXT CDC*
 CBitmap_Paste2DC ( CWnd *pCWnd, CDC *pmemDC, CPoint *pCPoint );
 
-///////////////////////////////////////////////////////////////////////
-//  CPictureBox
-//  NOTES: Displays a bitmap on a dialog
-class MsgcoreMFC_EXT CPictureBox : public CStatic
-{
-    DECLARE_DYNAMIC(CPictureBox)
-
-    // Constructors and distructor
-    public:
-        CPictureBox();
-      virtual
-       ~CPictureBox();
-      void
-        LoadBitmap ( LPCTSTR lpszBitmap );
-
-    // Operations
-    protected:
-      void
-       ShowBitmap ( CPaintDC *pDC );
-      void
-       DrawItem ( LPDRAWITEMSTRUCT ds );
-
-    // Attributes
-    protected:
-      CBitmapExt m_bmpBitmap;
-      BITMAP     m_bm;
-   
-    // MFC message map
-    protected:
-    DECLARE_MESSAGE_MAP()
-      afx_msg void
-        OnPaint ( );
-};
+//
+//  CPictureBox moved to CStatic_Ext.h in 4.0.0.0, with its exported names
+//  unchanged.  It is still declared through this header, so callers that
+//  include only CBitmap_Ext.h for it compile as before.
+#include "CStatic_Ext.h"

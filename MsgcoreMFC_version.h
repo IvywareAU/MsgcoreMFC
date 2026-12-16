@@ -40,30 +40,40 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
-//  3.0.0.0, matching the PRODUCTVERSION this library has already been
-//  declaring, and matching Msgcore's identity at this release. The two are
+//  4.0.0.0: CComboBox_Deserialise and CListCtrl_DeserialiseHeader take a
+//  const P3PmsgItem& and replace, rather than add to, what the control shows.
+//  The parameter change alters both exported names, so every consumer must be
+//  rebuilt against this version.  Also new in 4.0.0.0, while it is still
+//  unreleased: CListCtrl_Serialise/_Deserialise, CEdit_Serialise/
+//  _Deserialise, CStatic_Serialise/_Deserialise, CProgressCtrl_
+//  Serialise/_Deserialise, the CButton and radio group pairs and CListBox_
+//  Serialise/_Deserialise (FixMe.md phases 1 and 2), and CPictureBox moved to CStatic_Ext with its exported names
+//  unchanged.  Pairs added after 4.0.0.0 is tagged take a minor bump each
+//  (4.1, 4.2, ...).
+//
+//  3.0.0.0 matched the PRODUCTVERSION this library had already been
+//  declaring, and Msgcore's identity at that release. The two are
 //  deliberately INDEPENDENT and under no obligation to stay equal: MsgcoreMFC
 //  links Msgcore but does not ship as it, and a shared number would force a
-//  lockstep release neither wants. They agree here because this is the first
-//  public release of both.
-#define MSGCOREMFC_VERSION_MAJOR  3
+//  lockstep release neither wants.
+#define MSGCOREMFC_VERSION_MAJOR  4
 #define MSGCOREMFC_VERSION_MINOR  0
 #define MSGCOREMFC_VERSION_PATCH  0
 #define MSGCOREMFC_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define MSGCOREMFC_VERSION_COMMAS 3,0,0,0
+#define MSGCOREMFC_VERSION_COMMAS 4,0,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "MSGCOREMFC_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define MSGCOREMFC_VERSION_STRING "3.0.0.0"
+#define MSGCOREMFC_VERSION_STRING "4.0.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x03000000 is 3.0.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
-#define MSGCOREMFC_VERSION_HEX    0x03000000
+//  0x04000000 is 4.0.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
+#define MSGCOREMFC_VERSION_HEX    0x04000000
 
 //  Fixed identity strings shared by the resource.
 #define MSGCOREMFC_COMPANY_NAME   "Ivyware Pty Ltd, Khrustal & Mann"
@@ -76,8 +86,8 @@
 //  Compile-time guard for a consumer that needs a minimum version. Not
 //  available to rc.exe, which cannot evaluate a function-like macro.
 //
-//    #if !MSGCOREMFC_VERSION_AT_LEAST(3,0,0)
-//    #  error MsgcoreMFC 3.0.0 or later is required
+//    #if !MSGCOREMFC_VERSION_AT_LEAST(4,0,0)
+//    #  error MsgcoreMFC 4.0.0 or later is required
 //    #endif
 //
 #define MSGCOREMFC_VERSION_AT_LEAST(maj,min,pat) \

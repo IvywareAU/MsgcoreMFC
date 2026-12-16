@@ -70,7 +70,58 @@ CListCtrl_InsertRow ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemColumns );
 //
 //  P2Pmsg - CListCtrl serialisation helpers
 //  NOTES: Static function for serialising and deserialising header sizeng etc
+//       : Body layout: the item's data is a BLOB of ints, [0] the column
+//         count n (at most 512) and [1..n] the column widths in pixels.
+//         Attribute v is the layout version (CListCtrl_HeaderLayoutVersion);
+//         absent reads as 1, newer is rejected.
+//       : CListCtrl_DeserialiseHeader validates the whole blob (count against
+//         stored size, widths 0..32767) before applying anything, and
+//         returns FALSE leaving the control unchanged when it does not
+//         validate.  Columns beyond the control's own count are ignored.
 MsgcoreMFC_EXT BOOL
 CListCtrl_SerialiseHeader   ( CListCtrl& oCListCtrl, P3PmsgItem& oItemHeader );
 MsgcoreMFC_EXT BOOL
-CListCtrl_DeserialiseHeader ( CListCtrl& oCListCtrl, P3PmsgItem& oItemHeader );
+CListCtrl_DeserialiseHeader ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemHeader );
+
+//
+//  P2Pmsg - CListCtrl content serialisation
+//  NOTES: The whole list: columns, rows, item data, selection and focus.
+//         CListCtrl_SerialiseHeader stays as the header-only subset.
+//       : Body layout, as written by CListCtrl_Serialise and read by
+//         CListCtrl_Deserialise:
+//           Attr  v       = layout version (INT32), CListCtrl_LayoutVersion;
+//                           absent reads as 1, newer is rejected
+//                 Focus   = focused row (INT32), -1 for none; absent reads
+//                           as none
+//           Desc  Columns   one item per column, in column index order
+//                             name = header text
+//                             data = width in pixels (INT32), 0..32767
+//                             Attr fmt = LVCFMT_LEFT, _RIGHT or _CENTER
+//                                        (INT32); absent reads as LEFT
+//                                  pos = display position (INT32); either
+//                                        every column has one and together
+//                                        they are 0..n-1, or none has
+//                 Rows      one item per row, in row order
+//                             name = text of column 0
+//                             data = item data, as CComboBox writes it
+//                             Attr sel = non-zero when selected (INT32)
+//                             Desc one item per further column, from
+//                                  column 1; name = cell text.  Fewer than
+//                                  the columns leaves the rest empty; more
+//                                  is rejected
+//       : An absent Columns or Rows reads as empty: the body describes the
+//         whole list (rule 1), so a body with no rows clears the rows.
+//       : CListCtrl_Deserialise REPLACES the control's columns and rows,
+//         validates the whole body before touching the control, and never
+//         writes to the body.  It returns the number of rows applied, or -1
+//         when the body is rejected, in which case the control is unchanged.
+//         CListCtrl_Serialise returns the number of rows written, or -1.
+constexpr int CListCtrl_HeaderLayoutVersion   = 1;
+constexpr int CListCtrl_LayoutVersion         = 1;
+constexpr int CListCtrl_DeserialiseMaxColumns = 512;
+constexpr int CListCtrl_DeserialiseMaxRows    = 65535;
+constexpr int CListCtrl_DeserialiseMaxWidth   = 32767;
+MsgcoreMFC_EXT int
+CListCtrl_Serialise   ( CListCtrl& oCListCtrl, P3PmsgItem& oItemList );
+MsgcoreMFC_EXT int
+CListCtrl_Deserialise ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemList );

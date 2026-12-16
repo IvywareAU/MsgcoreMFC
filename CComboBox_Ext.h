@@ -32,8 +32,25 @@ MsgcoreMFC_EXT int
 CComboBox_InsertStringData ( CComboBox& oCComboBox, LPCTSTR lpszString, DWORD_PTR dwItemData );
 
 //
-//  CComboBox serialisation 
+//  CComboBox serialisation
+//  NOTES: Body layout, as written by CComboBox_Serialise and read by
+//         CComboBox_Deserialise:
+//           Desc  one item per entry, in display order
+//                   name = entry text
+//                   data = item data (UINT64 in a 64-bit build, a 32-bit
+//                          integer in a 32-bit build; NULL reads as 0)
+//           Attr  v      = layout version (INT32), CComboBox_LayoutVersion;
+//                          absent reads as 1, newer is rejected
+//                 CurSel = selected index (INT32), -1 for none; absent
+//                          reads as none
+//       : CComboBox_Deserialise REPLACES the control's contents, validates
+//         the whole body before touching the control, and never writes to
+//         the body.  It returns the number of entries applied, or -1 when
+//         the body is rejected, in which case the control is unchanged.
+//       : A body with more than CComboBox_DeserialiseMax entries is rejected.
+constexpr int CComboBox_DeserialiseMax  = 32767;
+constexpr int CComboBox_LayoutVersion   = 1;
 MsgcoreMFC_EXT int
 CComboBox_Serialise ( CComboBox& oCComboBox, P3PmsgItem& oItemCombo );
 MsgcoreMFC_EXT int
-CComboBox_Deserialise ( CComboBox& oCComboBox, P3PmsgItem& oItemCombo );
+CComboBox_Deserialise ( CComboBox& oCComboBox, const P3PmsgItem& oItemCombo );

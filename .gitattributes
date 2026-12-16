@@ -1,0 +1,4 @@
+# Windows batch files must have CRLF line endings: cmd.exe misparses LF-only
+# files (labels are not found, REM lines are split on "&").
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -6,7 +6,7 @@ state in and out of a Msgcore store.**
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Language](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](#requirements)
 [![Windows](https://img.shields.io/badge/Windows-MFC%20extension%20DLL-0078D6.svg)](#requirements)
-[![Version](https://img.shields.io/badge/version-3.0.0.0-6f42c1.svg)](#versioning)
+[![Version](https://img.shields.io/badge/version-4.0.0.0-6f42c1.svg)](#versioning)
 [![Since](https://img.shields.io/badge/since-2001-6f42c1.svg)](#msgcoremfc)
 
 MFC has no memory. A `CListCtrl` knows its column widths until the window closes, a `CFont` knows
@@ -31,12 +31,14 @@ CListCtrl_DeserialiseHeader ( m_oListCtrl, mgr.r_Desc()[L"columns"] );
 ## Status
 
 All four configurations build clean — zero errors and **zero warnings** from this project at `/W4`,
-under one C++ standard. The unit suites run green: 30 cases, 82 checks. Version identity is
-3.0.0.0 and comes from a single header.
+under one C++ standard. The unit suites run green: 85 cases, 637 checks. Version identity is
+4.0.0.0 and comes from a single header.
 
-The window-bound surface — anything taking a live `CWnd`, `CDC`, `CListCtrl` or `CComboBox` — has
-no automated coverage, because exercising it needs a desktop and a message pump. That gap is real
-and is stated here rather than filled with stubs that would only look like coverage.
+The window-bound surface — anything taking a live control — can now be tested: `ControlBridgeSuite`
+creates real controls as children of a hidden window, with nothing shown on screen. The
+`CComboBox` and `CListCtrl` save/restore pairs pass the five standard tests there (round trip,
+idempotence, replace, rejection, input untouched; `FixMe.md`, phase 1). Drawing through a `CDC` is
+still not covered, because it has to be seen to be checked.
 
 ## What this library provides
 
@@ -49,7 +51,22 @@ MFC control and gets the control's state back into the same store:
 ```cpp
 MsgcoreMFC_EXT BOOL CListCtrl_MakeColumns     ( CListCtrl&,  const P3PmsgItem& );
 MsgcoreMFC_EXT BOOL CListCtrl_SerialiseHeader ( CListCtrl&,  P3PmsgItem& );
-MsgcoreMFC_EXT BOOL CComboBox_Serialise       ( CComboBox&,  P3PmsgItem& );
+MsgcoreMFC_EXT int  CListCtrl_Serialise       ( CListCtrl&,  P3PmsgItem& );
+MsgcoreMFC_EXT int  CListCtrl_Deserialise     ( CListCtrl&,  const P3PmsgItem& );
+MsgcoreMFC_EXT int  CComboBox_Serialise       ( CComboBox&,  P3PmsgItem& );
+MsgcoreMFC_EXT int  CComboBox_Deserialise     ( CComboBox&,  const P3PmsgItem& );
+MsgcoreMFC_EXT int  CEdit_Serialise           ( CEdit&,      P3PmsgItem& );   // -1 for ES_PASSWORD
+MsgcoreMFC_EXT int  CEdit_Deserialise         ( CEdit&,      const P3PmsgItem& );
+MsgcoreMFC_EXT int  CStatic_Serialise         ( CStatic&,    P3PmsgItem& );
+MsgcoreMFC_EXT int  CStatic_Deserialise       ( CStatic&,    const P3PmsgItem&, HINSTANCE );  // images by resource ID
+MsgcoreMFC_EXT BOOL CProgressCtrl_Serialise   ( CProgressCtrl&, P3PmsgItem& );
+MsgcoreMFC_EXT BOOL CProgressCtrl_Deserialise ( CProgressCtrl&, const P3PmsgItem& );
+MsgcoreMFC_EXT int  CButton_Serialise         ( CButton&,    P3PmsgItem& );   // -1 for a push button
+MsgcoreMFC_EXT int  CButton_Deserialise       ( CButton&,    const P3PmsgItem& );
+MsgcoreMFC_EXT BOOL CButton_SerialiseRadioGroup   ( CWnd&, UINT nFirstID, UINT nLastID, P3PmsgItem& );
+MsgcoreMFC_EXT BOOL CButton_DeserialiseRadioGroup ( CWnd&, UINT nFirstID, UINT nLastID, const P3PmsgItem& );
+MsgcoreMFC_EXT int  CListBox_Serialise        ( CListBox&,   P3PmsgItem& );   // CCheckListBox too, checks included
+MsgcoreMFC_EXT int  CListBox_Deserialise      ( CListBox&,   const P3PmsgItem& );
 MsgcoreMFC_EXT BOOL LOGBRUSH2LOGBRUSHcrx      ( const P3PmsgItem&, LPCTSTR );
 MsgcoreMFC_EXT BOOL LOGPEN2LOGPENcrx          ( const P3PmsgItem&, LPCTSTR );
 MsgcoreMFC_EXT BOOL LOGFONTcrxLocalise        ( LPCWSTR, P3PmsgField& );
@@ -65,6 +82,12 @@ The bridge covers list controls, combo boxes, pens, brushes, fonts and the clipb
 path is the widest of them: it registers a private format, packs a `P3PmsgItem` into a `P2Piomage`
 and hands the global block to the clipboard, so a subtree copied out of one process pastes into
 another as structure rather than as text.
+
+The control pairs (`_Serialise` / `_Deserialise`) also serve as message bodies, so a body may come
+from another process. `_Deserialise` therefore takes the body `const`, validates all of it before
+touching the control, **replaces** what the control shows rather than adding to it, and returns -1
+(or `FALSE`) leaving the control unchanged when the body does not validate. Each body carries its
+layout version as `@v`, and each header documents its layout. The rules are in `FixMe.md`.
 
 The `LOGPEN`/`LOGBRUSH` conversions are in-place *widenings*: the plain structure already in the
 store is replaced by the `crx` form carrying the extra opacity and enable fields. They deliberately
@@ -153,24 +176,25 @@ inside it. At run time a consumer of `MsgcoreMFC.dll` also needs `Msgcore.dll` b
 ```
 
 Builds and runs the unit suites against the `Debug|x64` DLL — **build the library first**, or the
-script will test the previous binary. 30 cases, 82 checks, exit code 0 only when every check
+script will test the previous binary. 85 cases, 637 checks, exit code 0 only when every check
 passed.
 
 | | |
 |---|---|
 | `MsgcoreMFCSuite.cpp` | The headless helpers: `CString_Ext`, `CRect_Ext`, `COleTime_Ext`, `CStringParser`. Two long-standing quirks are pinned deliberately so a tidy-up has to be intentional. |
 | `P2PmsgBridgeSuite.cpp` | The serialisation bridge end to end against a real `P2PmsgMgr` heap, including a `Save`/`Load` round trip. It asserts on the bytes that come back out, not on the return value — which is how it caught `LOGBRUSH2LOGBRUSHcrx` comparing its guard against the source type and therefore never converting anything. |
+| `ControlBridgeSuite.cpp` | The window-bound surface, on real controls that are children of a hidden window. `main()` calls `AfxWinInit` for it. Its first cases prove the harness itself works on the machine running it, so read them first in a failing run. Then the five standard tests for each save/restore pair: `CComboBox`, `CListCtrl` (content), `CListCtrl` (header), `CEdit`, `CStatic`, `CProgressCtrl`, `CButton`, the radio group, and `CListBox` (with `CCheckListBox`). The runner links with a common controls 6 manifest dependency (as an MFC application does), and a harness case checks it took effect. The `CEdit` cases also check that a password field is never serialised; the `CStatic` cases use the system's own icons and bitmaps, so the suite needs no resources. |
 | `TestFramework.{h,cpp}` | Carried from Msgcore with the assertion macros deliberately identical. |
 
 ## Versioning
 
-`MsgcoreMFC_version.h` is the single source of version identity, at **3.0.0.0**. The resource
+`MsgcoreMFC_version.h` is the single source of version identity, at **4.0.0.0**. The resource
 script reads `FILEVERSION`, `PRODUCTVERSION` and both version strings from it, and `MsgcoreMFC.h`
 exposes the macros to consumers:
 
 ```cpp
-#if !MSGCOREMFC_VERSION_AT_LEAST(3,0,0)
-#  error MsgcoreMFC 3.0.0 or later is required
+#if !MSGCOREMFC_VERSION_AT_LEAST(4,0,0)
+#  error MsgcoreMFC 4.0.0 or later is required
 #endif
 ```
 
@@ -182,7 +206,8 @@ no release ever carried.
 
 | | |
 |---|---|
-| `C*_Ext.{h,cpp}` | Extensions over the MFC classes they are named for — `CBitmap`, `CBrush`, `CComboBox`, `CDC`, `CDialog`, `CEdit`, `CFont`, `CListCtrl`, `CMenu`, `COleTime`, `CPen`, `CRect`, `CString`, `CTime`, `CTreeCtrl`, `CView`, `CWnd`. |
+| `C*_Ext.{h,cpp}` | Extensions over the MFC classes they are named for — `CBitmap`, `CBrush`, `CButton`, `CComboBox`, `CDC`, `CDialog`, `CEdit`, `CFont`, `CListBox` (with `CCheckListBox`), `CListCtrl`, `CMenu`, `COleTime`, `CProgressCtrl`, `CPen`, `CRect`, `CStatic` (with `CPictureBox`, moved from `CBitmap_Ext` in 4.0.0.0), `CString`, `CTime`, `CTreeCtrl`, `CView`, `CWnd`. |
+| `CWndApp_Ext.{h,cpp}` | Extensions over `CWinApp`: per-user and machine-wide data file paths, the module folder, the active view, the user name, posting a URL to open, and pumping messages until the queue is empty. |
 | `Clipboard_Ext.{h,cpp}` | Private-format clipboard transport for `P3PmsgItem` subtrees. |
 | `CStringParser.{h,cpp}` | The family's own `CString` parser. |
 | `MsgcoreMFC.h` | The `MsgcoreMFC_EXT` export/import macro and the `P2PresourceState` guard. |

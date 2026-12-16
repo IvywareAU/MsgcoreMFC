@@ -90,3 +90,4 @@ int  tf_runner_finish(int nSkipped);
 // would read as though this runner covered them.
 void RunMsgcoreMFCSuite();
 void RunP2PmsgBridgeSuite();
+void RunControlBridgeSuite();

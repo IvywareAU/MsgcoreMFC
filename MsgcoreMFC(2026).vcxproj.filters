@@ -81,6 +81,18 @@
     <ClCompile Include="CEdit_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CButton_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CListBox_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CProgressCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CStatic_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CView_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -107,6 +119,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CComboBox_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CControl_Body.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CListCtrl_Ext.h">
@@ -179,6 +194,18 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CEdit_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CButton_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CListBox_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CProgressCtrl_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CStatic_Ext.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CView_Ext.h">

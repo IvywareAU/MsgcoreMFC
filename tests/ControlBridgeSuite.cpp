@@ -1,0 +1,1992 @@
+// Copyright © 2026 Ivyware Pty Ltd, Khrustal & Mann
+//              MELBOURNE, VICTORIA, AUSTRALIA, 3000
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+// implied. See the License for the specific language governing
+// permissions and limitations under the License.
+//
+// ControlBridgeSuite.cpp
+//
+// The window-bound surface: functions that take a live control.
+//
+// Until this suite, nothing here could be tested, because exercising a control
+// needs a window. What makes it possible without a visible desktop:
+//
+//   * main() calls AfxWinInit, so MFC's window machinery is initialised.
+//   * ControlHost creates a top-level window WITHOUT WS_VISIBLE, and the
+//     controls under test are its children. Nothing is ever shown.
+//   * Get/set calls on a control owned by this thread are SendMessage calls,
+//     which run the control's window procedure directly. No message loop is
+//     needed for them.
+//   * Where a test does need posted messages, it pumps them itself with
+//     PeekMessage (PumpPending below).
+//
+// The "harness" cases come first and test exactly those four claims. If they
+// fail on a machine, every later case here is meaningless there, so they are
+// what to read first in a failing run.
+//
+// This harness is stage 1 of MsgcoreMFC/FixMe.md (phase 0) and shares its
+// question with TargetcoreMFC/UiBinding.md, step 1.
+
+#include <afx.h>
+#include <afxwin.h>
+#include <afxcmn.h>
+
+#include <string>
+#include <vector>
+
+#include "TestFramework.h"
+
+#include "../CComboBox_Ext.h"
+#include "../CListCtrl_Ext.h"
+#include "../CEdit_Ext.h"
+#include "../CStatic_Ext.h"
+#include "../CProgressCtrl_Ext.h"
+#include "../CButton_Ext.h"
+#include "../CListBox_Ext.h"
+#include "../CControl_Body.h"       // internal readers, used to inspect bodies
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+// A hidden top-level window that parents the controls under test.
+class ControlHost
+{
+public:
+    ControlHost()
+    {
+        LPCTSTR lpszClass = AfxRegisterWndClass ( 0 );
+        m_oWnd.CreateEx ( 0, lpszClass, _T("ControlBridgeSuite")
+                        , WS_POPUP | WS_CLIPCHILDREN       // no WS_VISIBLE
+                        , CRect(0, 0, 400, 300), nullptr, 0 );
+    }
+   ~ControlHost()
+    {
+        if ( m_oWnd.GetSafeHwnd() )
+          m_oWnd.DestroyWindow ( );
+    }
+    bool  IsReady ( ) const { return m_oWnd.GetSafeHwnd() != nullptr; }
+    CWnd* Parent  ( )       { return &m_oWnd; }
+
+private:
+    CWnd m_oWnd;
+};
+
+// Removes and dispatches everything posted to this thread. Returns the count.
+static int PumpPending()
+{
+    int nCount = 0;
+    MSG oMsg;
+    while ( ::PeekMessage(&oMsg, nullptr, 0, 0, PM_REMOVE) )
+    {
+      ::TranslateMessage ( &oMsg );
+      ::DispatchMessage  ( &oMsg );
+      ++nCount;
+    }
+    return nCount;
+}
+
+static void Harness_Cases()
+{
+    TF_CASE("harness: MFC is initialised for windows (AfxWinInit ran)")
+    {
+        TF_CHECK(AfxGetApp() != nullptr);
+        TF_CHECK(AfxGetInstanceHandle() != nullptr);
+        TF_CHECK(AfxGetApp()->m_nThreadID == ::GetCurrentThreadId());
+    }
+
+    TF_CASE("harness: common controls 6 are loaded (SuiteMain's manifest dependency)")
+    {
+        // PBM_GETSTATE exists only from version 6: a version 5 bar answers 0
+        ControlHost   oHost;
+        CProgressCtrl oBar;
+        TF_CHECK(oBar.Create ( WS_CHILD, CRect(0, 0, 100, 20), oHost.Parent(), 1001 ) != FALSE);
+        TF_CHECK_EQ((int)oBar.SendMessage ( PBM_GETSTATE ), (int)PBST_NORMAL);
+    }
+
+    TF_CASE("harness: a hidden top-level window can be created and is never shown")
+    {
+        ControlHost oHost;
+        TF_CHECK(oHost.IsReady());
+        TF_CHECK(oHost.IsReady() && !oHost.Parent()->IsWindowVisible());
+    }
+
+    TF_CASE("harness: a combo box works as a hidden child, without a message loop")
+    {
+        ControlHost oHost;
+        CComboBox   oCombo;
+        TF_CHECK(oHost.IsReady());
+        TF_CHECK(oCombo.Create ( WS_CHILD | WS_VSCROLL | CBS_DROPDOWNLIST
+                               , CRect(0, 0, 200, 200), oHost.Parent(), 1001 ));
+        TF_CHECK_EQ(oCombo.AddString(_T("alpha")), 0);
+        TF_CHECK_EQ(oCombo.AddString(_T("beta")), 1);
+        TF_CHECK_EQ(oCombo.GetCount(), 2);
+        oCombo.SetCurSel ( 1 );
+        TF_CHECK_EQ(oCombo.GetCurSel(), 1);
+        CString strText;
+        oCombo.GetLBText ( 1, strText );
+        TF_CHECK(strText == _T("beta"));
+        TF_CHECK(!oCombo.IsWindowVisible());
+    }
+
+    TF_CASE("harness: a report-view list control works as a hidden child")
+    {
+        ControlHost oHost;
+        CListCtrl   oList;
+        TF_CHECK(oHost.IsReady());
+        TF_CHECK(oList.Create ( WS_CHILD | LVS_REPORT
+                              , CRect(0, 0, 300, 200), oHost.Parent(), 1002 ));
+        TF_CHECK_EQ(oList.InsertColumn(0, _T("Name"),  LVCFMT_LEFT, 120), 0);
+        TF_CHECK_EQ(oList.InsertColumn(1, _T("Value"), LVCFMT_LEFT,  80), 1);
+        TF_CHECK_EQ(oList.GetHeaderCtrl()->GetItemCount(), 2);
+        TF_CHECK(oList.SetColumnWidth(1, 95));
+        TF_CHECK_EQ(oList.GetColumnWidth(1), 95);
+        TF_CHECK_EQ(oList.InsertItem(0, _T("row")), 0);
+        TF_CHECK_EQ(oList.GetItemCount(), 1);
+    }
+
+    TF_CASE("harness: a message posted to a hidden window is delivered by PumpPending")
+    {
+        ControlHost oHost;
+        TF_CHECK(oHost.IsReady());
+        PumpPending ( );                       // drain creation traffic
+        TF_CHECK(oHost.Parent()->PostMessage(WM_NULL, 0, 0));
+        TF_CHECK(PumpPending() >= 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Body helpers shared by the save/restore pair cases
+// ---------------------------------------------------------------------------
+
+// A byte-level picture of a body: its printed tree plus its size. Used by the
+// "input untouched" cases, and checked by the first pair case to really see a
+// change deep in a body, so a blind image cannot make those cases pass.
+static std::string BodyImage ( const P3PmsgItem& oItem )
+{
+    WCHAR szDir[MAX_PATH], szPath[MAX_PATH];
+    if ( !::GetTempPathW ( MAX_PATH, szDir ) ||
+         !::GetTempFileNameW ( szDir, L"cbs", 0, szPath ) )
+      return "<no temp file>";
+    std::string strImage;
+    FILE *fd = nullptr;
+    if ( _wfopen_s ( &fd, szPath, L"w+b" ) == 0 && fd )
+    {
+      const_cast<P3PmsgItem&>(oItem).Print ( fd, 0, 1 );
+      long nSize = ftell ( fd );
+      rewind ( fd );
+      if ( nSize > 0 )
+      {
+        strImage.resize ( (size_t)nSize );
+        strImage.resize ( fread ( strImage.data(), 1, strImage.size(), fd ) );
+      }
+      fclose ( fd );
+    }
+    ::DeleteFileW ( szPath );
+    char szSize[32];
+    sprintf_s ( szSize, "|%u", (unsigned)oItem.Sizeof() );
+    return strImage + szSize;
+}
+
+static void SetAttrInt ( P3PmsgItem& oItem, LPCWSTR lpszName, int nValue )
+{
+    oItem.r_Attr().DeclareItem ( lpszName, P3PmsgData((INT32)nValue), true );
+}
+
+// ---------------------------------------------------------------------------
+// CComboBox_Serialise / CComboBox_Deserialise
+// ---------------------------------------------------------------------------
+
+struct ComboState
+{
+    std::vector<CString>   vText;
+    std::vector<DWORD_PTR> vData;
+    int                    nCurSel = -1;
+    bool operator == ( const ComboState& o ) const
+    { return vText == o.vText && vData == o.vData && nCurSel == o.nCurSel; }
+};
+
+static ComboState ComboSnapshot ( CComboBox& oCombo )
+{
+    ComboState oState;
+    for ( int i = 0; i < oCombo.GetCount(); i++ )
+    {
+      CString strText;
+      oCombo.GetLBText ( i, strText );
+      oState.vText.push_back ( strText );
+      oState.vData.push_back ( oCombo.GetItemData(i) );
+    }
+    oState.nCurSel = oCombo.GetCurSel ( );
+    return oState;
+}
+
+static bool MakeCombo ( CComboBox& oCombo, ControlHost& oHost, UINT nID )
+{
+    return oCombo.Create ( WS_CHILD | WS_VSCROLL | CBS_DROPDOWNLIST
+                         , CRect(0, 0, 200, 200), oHost.Parent(), nID ) != FALSE;
+}
+
+// The reference content: three entries, one with item data above 32 bits in
+// a 64-bit build, and the middle one selected.
+static void FillCombo ( CComboBox& oCombo )
+{
+    const DWORD_PTR dwWide = sizeof(DWORD_PTR) == 8 ? (DWORD_PTR)0x123456789AULL : 0xFEDCBA98u;
+    CComboBox_InsertStringData ( oCombo, _T("alpha"), 10 );
+    CComboBox_InsertStringData ( oCombo, _T("beta"),  dwWide );
+    CComboBox_InsertStringData ( oCombo, _T("gamma"), 0 );
+    oCombo.SetCurSel ( 1 );
+}
+
+static void ComboPair_Cases()
+{
+    TF_CASE("combo pair: the body image sees a change deep in a body")
+    {
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        oBody.r_Desc() += P3PmsgItem ( L"alpha", P3PmsgData((INT32)1) );
+        SetAttrInt ( oBody, L"CurSel", 0 );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(strBefore.size() > 8);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        SetAttrInt ( oBody, L"CurSel", -1 );
+        TF_CHECK(BodyImage(oBody) != strBefore);
+    }
+
+    TF_CASE("combo pair: round trip (serialise, then deserialise into a new control)")
+    {
+        ControlHost oHost;
+        CComboBox   oFrom, oTo;
+        TF_CHECK(MakeCombo(oFrom, oHost, 1101) && MakeCombo(oTo, oHost, 1102));
+        FillCombo ( oFrom );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        TF_CHECK_EQ(CComboBox_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK(ComboSnapshot(oTo) == ComboSnapshot(oFrom));
+    }
+
+    TF_CASE("combo pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CComboBox   oFrom, oTo;
+        TF_CHECK(MakeCombo(oFrom, oHost, 1101) && MakeCombo(oTo, oHost, 1102));
+        FillCombo ( oFrom );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        CComboBox_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 3);
+        const ComboState oOnce = ComboSnapshot ( oTo );
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK(ComboSnapshot(oTo) == oOnce);
+        TF_CHECK_EQ(oTo.GetCount(), 3);
+        // Serialising into the same item again replaces it, selection included
+        oFrom.SetCurSel ( 2 );
+        TF_CHECK_EQ(CComboBox_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK_EQ(oTo.GetCurSel(), 2);
+    }
+
+    TF_CASE("combo pair: replace (existing content is gone; an empty body clears)")
+    {
+        ControlHost oHost;
+        CComboBox   oFrom, oTo, oEmpty;
+        TF_CHECK(MakeCombo(oFrom, oHost, 1101) && MakeCombo(oTo, oHost, 1102)
+              && MakeCombo(oEmpty, oHost, 1103));
+        FillCombo ( oFrom );
+        for ( int i = 0; i < 5; i++ )
+          CComboBox_InsertStringData ( oTo, _T("old"), 1000 + i );
+        oTo.SetCurSel ( 4 );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        CComboBox_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK(ComboSnapshot(oTo) == ComboSnapshot(oFrom));
+
+        P3PmsgItem oBodyEmpty ( L"Combo", P3PmsgData() );
+        TF_CHECK_EQ(CComboBox_Serialise(oEmpty, oBodyEmpty), 0);
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBodyEmpty), 0);
+        TF_CHECK_EQ(oTo.GetCount(), 0);
+        TF_CHECK_EQ(oTo.GetCurSel(), -1);
+
+        // An empty control serialised over a body that had entries empties it
+        P3PmsgItem oBodyReused ( L"Combo", P3PmsgData() );
+        TF_CHECK_EQ(CComboBox_Serialise(oFrom, oBodyReused), 3);
+        TF_CHECK_EQ(CComboBox_Serialise(oEmpty, oBodyReused), 0);
+        CComboBox_InsertStringData ( oTo, _T("old"), 1 );
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBodyReused), 0);
+        TF_CHECK_EQ(oTo.GetCount(), 0);
+    }
+
+    TF_CASE("combo pair: rejection (newer @v, bad types, bad selection leave the control unchanged)")
+    {
+        ControlHost oHost;
+        CComboBox   oFrom, oTo;
+        TF_CHECK(MakeCombo(oFrom, oHost, 1101) && MakeCombo(oTo, oHost, 1102));
+        FillCombo ( oFrom );
+        CComboBox_InsertStringData ( oTo, _T("keep"), 7 );
+        oTo.SetCurSel ( 0 );
+        const ComboState oKept = ComboSnapshot ( oTo );
+
+        // A newer layout version
+        {
+          P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+          CComboBox_Serialise ( oFrom, oBody );
+          SetAttrInt ( oBody, L"v", 2 );
+          TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), -1);
+          TF_CHECK(ComboSnapshot(oTo) == oKept);
+        }
+        // A version that never existed
+        {
+          P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+          CComboBox_Serialise ( oFrom, oBody );
+          SetAttrInt ( oBody, L"v", 0 );
+          TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), -1);
+          TF_CHECK(ComboSnapshot(oTo) == oKept);
+        }
+        // Selection past the last entry
+        {
+          P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+          CComboBox_Serialise ( oFrom, oBody );
+          SetAttrInt ( oBody, L"CurSel", 3 );
+          TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), -1);
+          TF_CHECK(ComboSnapshot(oTo) == oKept);
+        }
+        // Selection of the wrong type
+        {
+          P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+          CComboBox_Serialise ( oFrom, oBody );
+          oBody.r_Attr().DeclareItem ( L"CurSel", P3PmsgData(L"1"), true );
+          TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), -1);
+          TF_CHECK(ComboSnapshot(oTo) == oKept);
+        }
+        // Item data of the wrong type, in the LAST entry, so the earlier
+        // entries are proven not to have been applied first
+        {
+          P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+          oBody.r_Desc() += P3PmsgItem ( L"one", P3PmsgData((INT32)1) );
+          oBody.r_Desc() += P3PmsgItem ( L"two", P3PmsgData(2.5) );
+          TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), -1);
+          TF_CHECK(ComboSnapshot(oTo) == oKept);
+        }
+        // A body written before layouts were versioned (no @v) is still read
+        {
+          P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+          oBody.r_Desc() += P3PmsgItem ( L"legacy", P3PmsgData((INT32)5) );
+          TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 1);
+          TF_CHECK_EQ(oTo.GetCount(), 1);
+          TF_CHECK_EQ(oTo.GetItemData(0), (DWORD_PTR)5);
+          TF_CHECK_EQ(oTo.GetCurSel(), -1);
+        }
+    }
+
+    TF_CASE("combo pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost oHost;
+        CComboBox   oFrom, oTo;
+        TF_CHECK(MakeCombo(oFrom, oHost, 1101) && MakeCombo(oTo, oHost, 1102));
+        FillCombo ( oFrom );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        CComboBox_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+
+        // A body with no CurSel: the old code declared one into it
+        P3PmsgItem oBare ( L"Combo", P3PmsgData() );
+        oBare.r_Desc() += P3PmsgItem ( L"only", P3PmsgData((INT32)1) );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CComboBox_Deserialise(oTo, oBare), 1);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CListCtrl_Serialise / CListCtrl_Deserialise
+// ---------------------------------------------------------------------------
+
+struct ListState
+{
+    std::vector<CString>   vColText;
+    std::vector<int>       vColWidth, vColFmt, vOrder;
+    std::vector<CString>   vCells;       // row by row, every column
+    std::vector<DWORD_PTR> vData;
+    std::vector<int>       vSelected;
+    int                    nFocus = -1;
+    bool operator == ( const ListState& o ) const
+    {
+        return vColText == o.vColText && vColWidth == o.vColWidth &&
+               vColFmt  == o.vColFmt  && vOrder    == o.vOrder    &&
+               vCells   == o.vCells   && vData     == o.vData     &&
+               vSelected == o.vSelected && nFocus == o.nFocus;
+    }
+};
+
+static ListState ListSnapshot ( CListCtrl& oList )
+{
+    ListState oState;
+    const int nCols = oList.GetHeaderCtrl()->GetItemCount();
+    for ( int c = 0; c < nCols; c++ )
+    {
+      TCHAR    szText[256] = { 0 };
+      LVCOLUMN oColumn     = { 0 };
+      oColumn.mask       = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT;
+      oColumn.pszText    = szText;
+      oColumn.cchTextMax = ARRAYSIZE(szText);
+      oList.GetColumn ( c, &oColumn );
+      oState.vColText.push_back ( szText );
+      oState.vColWidth.push_back ( oColumn.cx );
+      oState.vColFmt.push_back ( oColumn.fmt & LVCFMT_JUSTIFYMASK );
+    }
+    oState.vOrder.resize ( nCols );
+    if ( nCols )
+      oList.GetColumnOrderArray ( oState.vOrder.data(), nCols );
+    for ( int r = 0; r < oList.GetItemCount(); r++ )
+    {
+      for ( int c = 0; c < (nCols ? nCols : 1); c++ )
+        oState.vCells.push_back ( oList.GetItemText(r, c) );
+      oState.vData.push_back ( oList.GetItemData(r) );
+      if ( oList.GetItemState(r, LVIS_SELECTED) & LVIS_SELECTED )
+        oState.vSelected.push_back ( r );
+    }
+    oState.nFocus = oList.GetNextItem ( -1, LVNI_FOCUSED );
+    return oState;
+}
+
+static bool MakeList ( CListCtrl& oList, ControlHost& oHost, UINT nID )
+{
+    return oList.Create ( WS_CHILD | LVS_REPORT | LVS_SHOWSELALWAYS
+                        , CRect(0, 0, 300, 200), oHost.Parent(), nID ) != FALSE;
+}
+
+// The reference content: three columns with three alignments, reordered on
+// screen; three rows, the second with an empty cell; two rows selected and
+// the last one focused.
+static void FillList ( CListCtrl& oList )
+{
+    oList.InsertColumn ( 0, _T("Name"),  LVCFMT_LEFT,   120 );
+    oList.InsertColumn ( 1, _T("Value"), LVCFMT_RIGHT,   80 );
+    oList.InsertColumn ( 2, _T("Note"),  LVCFMT_CENTER,  60 );
+    int iaOrder[3] = { 2, 0, 1 };
+    oList.SetColumnOrderArray ( 3, iaOrder );
+    const TCHAR *aRows[3][3] = { { _T("r0"), _T("v0"), _T("n0") }
+                               , { _T("r1"), _T("v1"), _T("")   }
+                               , { _T("r2"), _T("v2"), _T("n2") } };
+    for ( int r = 0; r < 3; r++ )
+    {
+      oList.InsertItem ( LVIF_TEXT | LVIF_PARAM, r, aRows[r][0], 0, 0, 0, 100 * (r+1) );
+      oList.SetItemText ( r, 1, aRows[r][1] );
+      oList.SetItemText ( r, 2, aRows[r][2] );
+    }
+    oList.SetItemState ( 1, LVIS_SELECTED, LVIS_SELECTED );
+    oList.SetItemState ( 2, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED );
+}
+
+// Finds a child item by name, for the cases that break one field of a body
+static P3PmsgItem ChildOf ( P3PmsgItem& oItem, LPCWSTR lpszName )
+{
+    return P3PmsgItem ( oItem.r_Desc().SelectObject ( lpszName ) );
+}
+
+static void ListPair_Cases()
+{
+    TF_CASE("list pair: round trip (columns, order, rows, item data, selection, focus)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1201) && MakeList(oTo, oHost, 1202));
+        FillList ( oFrom );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListCtrl_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 3);
+        const ListState oWant = ListSnapshot ( oFrom );
+        const ListState oGot  = ListSnapshot ( oTo );
+        TF_CHECK(oGot.vColText  == oWant.vColText);
+        TF_CHECK(oGot.vColWidth == oWant.vColWidth);
+        TF_CHECK(oGot.vColFmt   == oWant.vColFmt);
+        TF_CHECK(oGot.vOrder    == oWant.vOrder);
+        TF_CHECK(oGot.vCells    == oWant.vCells);
+        TF_CHECK(oGot.vData     == oWant.vData);
+        TF_CHECK(oGot.vSelected == oWant.vSelected);
+        TF_CHECK_EQ(oGot.nFocus, 2);
+        TF_CHECK(oGot == oWant);
+    }
+
+    TF_CASE("list pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1201) && MakeList(oTo, oHost, 1202));
+        FillList ( oFrom );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        CListCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 3);
+        const ListState oOnce = ListSnapshot ( oTo );
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(ListSnapshot(oTo) == oOnce);
+        TF_CHECK_EQ(oTo.GetHeaderCtrl()->GetItemCount(), 3);
+        TF_CHECK_EQ(oTo.GetItemCount(), 3);
+        // Serialising into the same item again replaces its rows
+        oFrom.DeleteItem ( 0 );
+        TF_CHECK_EQ(CListCtrl_Serialise(oFrom, oBody), 2);
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 2);
+        TF_CHECK(ListSnapshot(oTo) == ListSnapshot(oFrom));
+    }
+
+    TF_CASE("list pair: replace (existing columns and rows are gone; no rows clears rows)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo, oColsOnly;
+        TF_CHECK(MakeList(oFrom, oHost, 1201) && MakeList(oTo, oHost, 1202)
+              && MakeList(oColsOnly, oHost, 1203));
+        FillList ( oFrom );
+        oTo.InsertColumn ( 0, _T("Old A"), LVCFMT_LEFT, 40 );
+        oTo.InsertColumn ( 1, _T("Old B"), LVCFMT_LEFT, 40 );
+        for ( int r = 0; r < 5; r++ )
+          oTo.InsertItem ( r, _T("old") );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        CListCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(ListSnapshot(oTo) == ListSnapshot(oFrom));
+
+        oColsOnly.InsertColumn ( 0, _T("Only"), LVCFMT_LEFT, 90 );
+        P3PmsgItem oBodyNoRows ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListCtrl_Serialise(oColsOnly, oBodyNoRows), 0);
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBodyNoRows), 0);
+        TF_CHECK_EQ(oTo.GetItemCount(), 0);
+        TF_CHECK_EQ(oTo.GetHeaderCtrl()->GetItemCount(), 1);
+        TF_CHECK(ListSnapshot(oTo) == ListSnapshot(oColsOnly));
+    }
+
+    TF_CASE("list pair: rejection (newer @v, bad sizes, types and ranges leave the control unchanged)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1201) && MakeList(oTo, oHost, 1202));
+        FillList ( oFrom );
+        oTo.InsertColumn ( 0, _T("Keep"), LVCFMT_LEFT, 70 );
+        oTo.InsertItem ( 0, _T("kept") );
+        oTo.SetItemData ( 0, 9 );
+        const ListState oKept = ListSnapshot ( oTo );
+
+        // Each sub-case breaks ONE field of a good body. It first proves the
+        // break reached the body (the image changed), so a mutation that went
+        // to a copy cannot pass as a rejection.
+        auto Check = [&]( const char *pszWhat, P3PmsgItem& oBody, const std::string& strGood )
+        {
+            const bool bChanged = BodyImage ( oBody ) != strGood;
+            const int  nResult  = CListCtrl_Deserialise ( oTo, oBody );
+            const bool bKept    = ListSnapshot ( oTo ) == oKept;
+            if ( !bChanged || nResult != -1 || !bKept )
+              printf ( "      list rejection [%s]: body changed=%d result=%d control kept=%d\n"
+                     , pszWhat, (int)bChanged, nResult, (int)bKept );
+            TF_CHECK(bChanged);
+            TF_CHECK_EQ(nResult, -1);
+            TF_CHECK(bKept);
+        };
+        auto Good = [&]( P3PmsgItem& oBody ) { CListCtrl_Serialise ( oFrom, oBody ); return BodyImage ( oBody ); };
+
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          SetAttrInt ( b, L"v", 2 );
+          Check ( "newer @v", b, g ); }
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          SetAttrInt ( b, L"Focus", 3 );
+          Check ( "focus past the last row", b, g ); }
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          P3PmsgItem oCols = ChildOf ( b, L"Columns" );
+          P3PmsgCurs oCurs ( oCols.r_Desc() ); oCurs.Goto ( 1 );
+          oCurs.r_item().r_data() = P3PmsgData((INT32)40000);
+          Check ( "column too wide", b, g ); }
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          P3PmsgItem oCols = ChildOf ( b, L"Columns" );
+          P3PmsgCurs oCurs ( oCols.r_Desc() ); oCurs.Goto ( 2 );
+          SetAttrInt ( oCurs.r_item(), L"pos", 1 );                     // column 0 is already at 1
+          Check ( "two columns at one position", b, g ); }
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          P3PmsgItem oCols = ChildOf ( b, L"Columns" );
+          P3PmsgCurs oCurs ( oCols.r_Desc() ); oCurs.Goto ( 0 );
+          SetAttrInt ( oCurs.r_item(), L"fmt", 0x400 );
+          Check ( "format is not an alignment", b, g ); }
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          P3PmsgItem oRows = ChildOf ( b, L"Rows" );
+          P3PmsgCurs oCurs ( oRows.r_Desc() ); oCurs.Goto ( 2 );
+          oCurs.r_item().r_Desc() += P3PmsgItem ( L"extra", P3PmsgData() );
+          Check ( "more cells than columns", b, g ); }
+        { P3PmsgItem b ( L"List", P3PmsgData() ); const std::string g = Good ( b );
+          P3PmsgItem oRows = ChildOf ( b, L"Rows" );
+          P3PmsgCurs oCurs ( oRows.r_Desc() ); oCurs.Goto ( 2 );
+          oCurs.r_item().r_data() = P3PmsgData(L"not data");
+          Check ( "item data of the wrong type", b, g ); }
+    }
+
+    TF_CASE("list pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1201) && MakeList(oTo, oHost, 1202));
+        FillList ( oFrom );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        CListCtrl_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        // A rejected body is not touched either
+        SetAttrInt ( oBody, L"v", 2 );
+        const std::string strRejected = BodyImage ( oBody );
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), -1);
+        TF_CHECK_EQ(BodyImage(oBody), strRejected);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CListCtrl_SerialiseHeader / CListCtrl_DeserialiseHeader
+// ---------------------------------------------------------------------------
+
+static std::vector<int> Widths ( CListCtrl& oList )
+{
+    std::vector<int> v;
+    for ( int c = 0; c < oList.GetHeaderCtrl()->GetItemCount(); c++ )
+      v.push_back ( oList.GetColumnWidth(c) );
+    return v;
+}
+
+static void ThreeColumns ( CListCtrl& oList, int a, int b, int c )
+{
+    oList.InsertColumn ( 0, _T("A"), LVCFMT_LEFT, a );
+    oList.InsertColumn ( 1, _T("B"), LVCFMT_LEFT, b );
+    oList.InsertColumn ( 2, _T("C"), LVCFMT_LEFT, c );
+}
+
+static void HeaderPair_Cases()
+{
+    TF_CASE("header pair: round trip (widths)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1301) && MakeList(oTo, oHost, 1302));
+        ThreeColumns ( oFrom, 110, 70, 35 );
+        ThreeColumns ( oTo,    20, 20, 20 );
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        TF_CHECK(CListCtrl_SerialiseHeader(oFrom, oBody));
+        TF_CHECK(CListCtrl_DeserialiseHeader(oTo, oBody));
+        TF_CHECK(Widths(oTo) == Widths(oFrom));
+    }
+
+    TF_CASE("header pair: idempotence")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1301) && MakeList(oTo, oHost, 1302));
+        ThreeColumns ( oFrom, 110, 70, 35 );
+        ThreeColumns ( oTo,    20, 20, 20 );
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        CListCtrl_SerialiseHeader ( oFrom, oBody );
+        TF_CHECK(CListCtrl_DeserialiseHeader(oTo, oBody));
+        const std::vector<int> vOnce = Widths ( oTo );
+        TF_CHECK(CListCtrl_DeserialiseHeader(oTo, oBody));
+        TF_CHECK(Widths(oTo) == vOnce);
+    }
+
+    TF_CASE("header pair: replace (every width the body names is set; extra columns keep theirs)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1301) && MakeList(oTo, oHost, 1302));
+        oFrom.InsertColumn ( 0, _T("A"), LVCFMT_LEFT, 90 );
+        oFrom.InsertColumn ( 1, _T("B"), LVCFMT_LEFT, 45 );
+        ThreeColumns ( oTo, 20, 20, 33 );
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        CListCtrl_SerialiseHeader ( oFrom, oBody );
+        TF_CHECK(CListCtrl_DeserialiseHeader(oTo, oBody));
+        TF_CHECK(Widths(oTo) == (std::vector<int>{ 90, 45, 33 }));
+    }
+
+    TF_CASE("header pair: rejection (truncated blob, wrong type, newer @v, bad width)")
+    {
+        ControlHost oHost;
+        CListCtrl   oTo;
+        TF_CHECK(MakeList(oTo, oHost, 1302));
+        ThreeColumns ( oTo, 20, 21, 22 );
+        const std::vector<int> vKept = Widths ( oTo );
+
+        { int ia[3] = { 3, 50, 60 };                         // count 3, two widths stored
+          P3PmsgItem b ( L"Header", P3PmsgData((void*)ia, sizeof(ia)) );
+          TF_CHECK(!CListCtrl_DeserialiseHeader(oTo, b));
+          TF_CHECK(Widths(oTo) == vKept); }
+        { int ia[2] = { 1, 50 };                             // not a whole number of ints
+          P3PmsgItem b ( L"Header", P3PmsgData((void*)ia, sizeof(ia) - 1) );
+          TF_CHECK(!CListCtrl_DeserialiseHeader(oTo, b));
+          TF_CHECK(Widths(oTo) == vKept); }
+        { P3PmsgItem b ( L"Header", P3PmsgData((INT32)3) );  // not a blob
+          TF_CHECK(!CListCtrl_DeserialiseHeader(oTo, b));
+          TF_CHECK(Widths(oTo) == vKept); }
+        { int ia[3] = { 2, 50, -1 };                         // negative width, last
+          P3PmsgItem b ( L"Header", P3PmsgData((void*)ia, sizeof(ia)) );
+          TF_CHECK(!CListCtrl_DeserialiseHeader(oTo, b));
+          TF_CHECK(Widths(oTo) == vKept); }
+        { int ia[3] = { 2, 50, 60 };                         // newer layout
+          P3PmsgItem b ( L"Header", P3PmsgData((void*)ia, sizeof(ia)) );
+          SetAttrInt ( b, L"v", 2 );
+          TF_CHECK(!CListCtrl_DeserialiseHeader(oTo, b));
+          TF_CHECK(Widths(oTo) == vKept); }
+        { int ia[3] = { 2, 50, 60 };                         // unversioned: still read
+          P3PmsgItem b ( L"Header", P3PmsgData((void*)ia, sizeof(ia)) );
+          TF_CHECK(CListCtrl_DeserialiseHeader(oTo, b));
+          TF_CHECK(Widths(oTo) == (std::vector<int>{ 50, 60, 22 })); }
+    }
+
+    TF_CASE("header pair: input untouched")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1301) && MakeList(oTo, oHost, 1302));
+        ThreeColumns ( oFrom, 110, 70, 35 );
+        ThreeColumns ( oTo,    20, 20, 20 );
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        CListCtrl_SerialiseHeader ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(CListCtrl_DeserialiseHeader(oTo, oBody));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CEdit_Serialise / CEdit_Deserialise
+// ---------------------------------------------------------------------------
+
+struct EditState
+{
+    CString strText;
+    int     nStart = 0, nEnd = 0;
+    bool    bReadOnly = false;
+    bool operator == ( const EditState& o ) const
+    { return strText == o.strText && nStart == o.nStart && nEnd == o.nEnd && bReadOnly == o.bReadOnly; }
+};
+
+static EditState EditSnapshot ( CEdit& oEdit )
+{
+    EditState oState;
+    oEdit.GetWindowText ( oState.strText );
+    oEdit.GetSel ( oState.nStart, oState.nEnd );
+    oState.bReadOnly = ( oEdit.GetStyle() & ES_READONLY ) != 0;
+    return oState;
+}
+
+static bool MakeEdit ( CEdit& oEdit, ControlHost& oHost, UINT nID, DWORD dwExtra = 0 )
+{
+    return oEdit.Create ( WS_CHILD | ES_AUTOHSCROLL | dwExtra
+                        , CRect(0, 0, 200, 24), oHost.Parent(), nID ) != FALSE;
+}
+
+// The reference content: text with a character outside the BMP, a selection
+// in the middle, and read-only on
+static void FillEdit ( CEdit& oEdit )
+{
+    oEdit.SetWindowText ( L"Gr\u00fc\u00dfe \U0001F600 hub" );
+    oEdit.SetSel ( 3, 8, TRUE );
+    oEdit.SetReadOnly ( TRUE );
+}
+
+static void EditPair_Cases()
+{
+    TF_CASE("edit pair: round trip (text, selection, read-only)")
+    {
+        ControlHost oHost;
+        CEdit       oFrom, oTo;
+        TF_CHECK(MakeEdit(oFrom, oHost, 1301) && MakeEdit(oTo, oHost, 1302));
+        FillEdit ( oFrom );
+        P3PmsgItem oBody ( L"Edit", P3PmsgData() );
+        const int nLength = CEdit_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(nLength, oFrom.GetWindowTextLength());
+        TF_CHECK_EQ(CEdit_Deserialise(oTo, oBody), nLength);
+        TF_CHECK(EditSnapshot(oTo) == EditSnapshot(oFrom));
+        TF_CHECK(EditSnapshot(oTo).bReadOnly);
+
+        // Multi-line text keeps its line breaks
+        CEdit oMultiFrom, oMultiTo;
+        TF_CHECK(MakeEdit(oMultiFrom, oHost, 1303, ES_MULTILINE) && MakeEdit(oMultiTo, oHost, 1304, ES_MULTILINE));
+        oMultiFrom.SetWindowText ( L"one\r\ntwo\r\nthree" );
+        P3PmsgItem oMulti ( L"Edit", P3PmsgData() );
+        TF_CHECK_EQ(CEdit_Serialise(oMultiFrom, oMulti), 15);     // CR LF counts two
+        TF_CHECK_EQ(CEdit_Deserialise(oMultiTo, oMulti), 15);
+        TF_CHECK_EQ(oMultiTo.GetLineCount(), 3);
+    }
+
+    TF_CASE("edit pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CEdit       oFrom, oTo;
+        TF_CHECK(MakeEdit(oFrom, oHost, 1301) && MakeEdit(oTo, oHost, 1302));
+        FillEdit ( oFrom );
+        P3PmsgItem oBody ( L"Edit", P3PmsgData() );
+        CEdit_Serialise ( oFrom, oBody );
+        TF_CHECK(CEdit_Deserialise(oTo, oBody) > 0);
+        const EditState oOnce = EditSnapshot ( oTo );
+        TF_CHECK(CEdit_Deserialise(oTo, oBody) > 0);
+        TF_CHECK(EditSnapshot(oTo) == oOnce);
+        // Serialising into the same item again replaces text and selection
+        oFrom.SetReadOnly ( FALSE );
+        oFrom.SetWindowText ( L"short" );
+        oFrom.SetSel ( 1, 2, TRUE );
+        TF_CHECK_EQ(CEdit_Serialise(oFrom, oBody), 5);
+        TF_CHECK_EQ(CEdit_Deserialise(oTo, oBody), 5);
+        TF_CHECK(EditSnapshot(oTo) == EditSnapshot(oFrom));
+        TF_CHECK_EQ(CControl_ChildCount(oBody), 1);       // one Text, not two
+    }
+
+    TF_CASE("edit pair: replace (text, selection and read-only all follow the body; no Text clears)")
+    {
+        ControlHost oHost;
+        CEdit       oFrom, oTo;
+        TF_CHECK(MakeEdit(oFrom, oHost, 1301) && MakeEdit(oTo, oHost, 1302));
+        oFrom.SetWindowText ( L"new" );
+        oFrom.SetSel ( 0, 0, TRUE );
+        oTo.SetWindowText ( L"a much longer old text" );
+        oTo.SetSel ( 2, 10, TRUE );
+        oTo.SetReadOnly ( TRUE );
+        P3PmsgItem oBody ( L"Edit", P3PmsgData() );
+        CEdit_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CEdit_Deserialise(oTo, oBody), 3);
+        TF_CHECK(EditSnapshot(oTo) == EditSnapshot(oFrom));
+        TF_CHECK(!EditSnapshot(oTo).bReadOnly);
+
+        // A body with nothing in it: empty text, no selection, writable
+        oTo.SetWindowText ( L"old" );
+        oTo.SetReadOnly ( TRUE );
+        P3PmsgItem oBare ( L"Edit", P3PmsgData() );
+        TF_CHECK_EQ(CEdit_Deserialise(oTo, oBare), 0);
+        TF_CHECK_EQ(oTo.GetWindowTextLength(), 0);
+        TF_CHECK(!EditSnapshot(oTo).bReadOnly);
+    }
+
+    TF_CASE("edit pair: rejection (newer @v, bad types, selection, read-only, over-long text)")
+    {
+        ControlHost oHost;
+        CEdit       oFrom, oTo;
+        TF_CHECK(MakeEdit(oFrom, oHost, 1301) && MakeEdit(oTo, oHost, 1302));
+        FillEdit ( oFrom );
+        oTo.SetWindowText ( L"keep me" );
+        oTo.SetSel ( 1, 4, TRUE );
+        const EditState oKept = EditSnapshot ( oTo );
+        auto Fresh = [&]( P3PmsgItem& oBody ) { CEdit_Serialise ( oFrom, oBody ); };
+
+        { P3PmsgItem b ( L"Edit", P3PmsgData() ); Fresh ( b ); SetAttrInt ( b, L"v", 2 );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        { P3PmsgItem b ( L"Edit", P3PmsgData() ); Fresh ( b ); SetAttrInt ( b, L"SelEnd", 999 );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        { P3PmsgItem b ( L"Edit", P3PmsgData() ); Fresh ( b ); SetAttrInt ( b, L"Sel", -1 );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        { P3PmsgItem b ( L"Edit", P3PmsgData() ); Fresh ( b ); SetAttrInt ( b, L"Sel", 6 ); SetAttrInt ( b, L"SelEnd", 5 );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        { P3PmsgItem b ( L"Edit", P3PmsgData() ); Fresh ( b ); SetAttrInt ( b, L"ReadOnly", 2 );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        { P3PmsgItem b ( L"Edit", P3PmsgData() ); Fresh ( b );
+          b.r_Attr().DeclareItem ( L"Sel", P3PmsgData(L"0"), true );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        // Text of the wrong type
+        { P3PmsgItem b ( L"Edit", P3PmsgData() );
+          b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((INT32)42) );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1); TF_CHECK(EditSnapshot(oTo) == oKept); }
+        // Text longer than this control accepts
+        {
+          oTo.SetLimitText ( 8 );
+          P3PmsgItem b ( L"Edit", P3PmsgData() );
+          b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"nine char") );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, b), -1);
+          TF_CHECK(EditSnapshot(oTo) == oKept);
+          P3PmsgItem c ( L"Edit", P3PmsgData() );
+          c.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"eight ch") );
+          TF_CHECK_EQ(CEdit_Deserialise(oTo, c), 8);          // at the limit is fine
+        }
+    }
+
+    TF_CASE("edit pair: input untouched; a password field is never serialised")
+    {
+        ControlHost oHost;
+        CEdit       oFrom, oTo, oSecret;
+        TF_CHECK(MakeEdit(oFrom, oHost, 1301) && MakeEdit(oTo, oHost, 1302)
+              && MakeEdit(oSecret, oHost, 1303, ES_PASSWORD));
+        FillEdit ( oFrom );
+        P3PmsgItem oBody ( L"Edit", P3PmsgData() );
+        CEdit_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(CEdit_Deserialise(oTo, oBody) > 0);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+
+        // A bare body is read without anything being declared in it
+        P3PmsgItem oBare ( L"Edit", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CEdit_Deserialise(oTo, oBare), 0);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed());
+        TF_CHECK(!oBare.IsDescendant());
+
+        // The password: refused, and the body it was offered stays as it was
+        oSecret.SetWindowText ( L"hunter2" );
+        P3PmsgItem oLeak ( L"Edit", P3PmsgData() );
+        const std::string strLeak = BodyImage ( oLeak );
+        TF_CHECK_EQ(CEdit_Serialise(oSecret, oLeak), -1);
+        TF_CHECK_EQ(BodyImage(oLeak), strLeak);
+        // Writing INTO a password field is allowed
+        TF_CHECK(CEdit_Deserialise(oSecret, oBody) > 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CStatic_Serialise / CStatic_Deserialise
+// ---------------------------------------------------------------------------
+
+// The system's own images (hResources NULL), so the suite needs no resources
+constexpr int kIconInfo    = 32516;     // OIC_INFORMATION
+constexpr int kIconWarning = 32515;     // OIC_WARNING
+constexpr int kBmpClose    = 32754;     // OBM_CLOSE
+constexpr int kBmpCheck    = 32760;     // OBM_CHECK
+
+struct StaticState
+{
+    CString strText;
+    HANDLE  hImage = nullptr;
+    bool operator == ( const StaticState& o ) const
+    { return strText == o.strText && hImage == o.hImage; }
+};
+
+static StaticState StaticSnapshot ( CStatic& oStatic )
+{
+    StaticState oState;
+    oStatic.GetWindowText ( oState.strText );
+    switch ( oStatic.GetStyle() & SS_TYPEMASK )
+    {
+      case SS_ICON:   oState.hImage = (HANDLE)oStatic.SendMessage ( STM_GETIMAGE, IMAGE_ICON );   break;
+      case SS_BITMAP: oState.hImage = (HANDLE)oStatic.SendMessage ( STM_GETIMAGE, IMAGE_BITMAP ); break;
+    }
+    return oState;
+}
+
+static bool MakeStatic ( CStatic& oStatic, ControlHost& oHost, UINT nID, DWORD dwType = SS_LEFT )
+{
+    return oStatic.Create ( _T(""), WS_CHILD | dwType, CRect(0, 0, 200, 40), oHost.Parent(), nID ) != FALSE;
+}
+
+// A body that sets an image by ID, as a hub would write it
+static P3PmsgItem ImageBody ( int nKind, int nId )
+{
+    P3PmsgItem oBody ( L"Static", P3PmsgData() );
+    SetAttrInt ( oBody, L"Image", nKind );
+    if ( nKind != CStatic_ImageNone )
+      SetAttrInt ( oBody, L"ImageId", nId );
+    return oBody;
+}
+
+static bool HasAttr ( const P3PmsgItem& oItem, LPCWSTR lpszName )
+{
+    int  nValue   = 0;
+    bool bPresent = false;
+    return CControl_ReadAttrInt ( oItem, lpszName, nValue, bPresent ) && bPresent;
+}
+
+static int AttrInt ( const P3PmsgItem& oItem, LPCWSTR lpszName )
+{
+    int  nValue   = -12345;
+    bool bPresent = false;
+    CControl_ReadAttrInt ( oItem, lpszName, nValue, bPresent );
+    return nValue;
+}
+
+static void StaticPair_Cases()
+{
+    TF_CASE("static pair: round trip (text; an icon and a bitmap by resource ID)")
+    {
+        ControlHost oHost;
+        CStatic     oFrom, oTo;
+        TF_CHECK(MakeStatic(oFrom, oHost, 1401) && MakeStatic(oTo, oHost, 1402));
+        oFrom.SetWindowText ( L"Gr\u00fc\u00dfe \U0001F600 hub" );
+        P3PmsgItem oBody ( L"Static", P3PmsgData() );
+        const int nLength = CStatic_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(nLength, oFrom.GetWindowTextLength());
+        TF_CHECK(!HasAttr(oBody, L"Image"));                // a text label carries no image
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oBody, nullptr), nLength);
+        TF_CHECK(StaticSnapshot(oTo) == StaticSnapshot(oFrom));
+
+        // Icon: set by ID, serialised back with that ID, applied to another
+        CStatic oIconFrom, oIconTo;
+        TF_CHECK(MakeStatic(oIconFrom, oHost, 1403, SS_ICON) && MakeStatic(oIconTo, oHost, 1404, SS_ICON));
+        TF_CHECK_EQ(CStatic_Deserialise(oIconFrom, ImageBody(CStatic_ImageIcon, kIconInfo), nullptr), 0);
+        TF_CHECK(StaticSnapshot(oIconFrom).hImage != nullptr);
+        P3PmsgItem oIcon ( L"Static", P3PmsgData() );
+        TF_CHECK_EQ(CStatic_Serialise(oIconFrom, oIcon), 0);
+        TF_CHECK_EQ(AttrInt(oIcon, L"Image"), CStatic_ImageIcon);
+        TF_CHECK_EQ(AttrInt(oIcon, L"ImageId"), kIconInfo);
+        TF_CHECK_EQ(CControl_ChildCount(oIcon), 0);         // no Text for an image control
+        TF_CHECK_EQ(CStatic_Deserialise(oIconTo, oIcon, nullptr), 0);
+        TF_CHECK(StaticSnapshot(oIconTo) == StaticSnapshot(oIconFrom));   // shared: the same handle
+
+        // Bitmap
+        CStatic oBmpFrom, oBmpTo;
+        TF_CHECK(MakeStatic(oBmpFrom, oHost, 1405, SS_BITMAP) && MakeStatic(oBmpTo, oHost, 1406, SS_BITMAP));
+        TF_CHECK_EQ(CStatic_Deserialise(oBmpFrom, ImageBody(CStatic_ImageBitmap, kBmpClose), nullptr), 0);
+        TF_CHECK(StaticSnapshot(oBmpFrom).hImage != nullptr);
+        P3PmsgItem oBmp ( L"Static", P3PmsgData() );
+        CStatic_Serialise ( oBmpFrom, oBmp );
+        TF_CHECK_EQ(AttrInt(oBmp, L"Image"), CStatic_ImageBitmap);
+        TF_CHECK_EQ(AttrInt(oBmp, L"ImageId"), kBmpClose);
+        TF_CHECK_EQ(CStatic_Deserialise(oBmpTo, oBmp, nullptr), 0);
+        TF_CHECK(StaticSnapshot(oBmpTo).hImage != nullptr);
+    }
+
+    TF_CASE("static pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CStatic     oFrom, oTo, oIcon;
+        TF_CHECK(MakeStatic(oFrom, oHost, 1401) && MakeStatic(oTo, oHost, 1402)
+              && MakeStatic(oIcon, oHost, 1403, SS_ICON));
+        oFrom.SetWindowText ( L"status: ready" );
+        P3PmsgItem oBody ( L"Static", P3PmsgData() );
+        CStatic_Serialise ( oFrom, oBody );
+        TF_CHECK(CStatic_Deserialise(oTo, oBody, nullptr) > 0);
+        const StaticState oOnce = StaticSnapshot ( oTo );
+        TF_CHECK(CStatic_Deserialise(oTo, oBody, nullptr) > 0);
+        TF_CHECK(StaticSnapshot(oTo) == oOnce);
+        // Serialising into the same item again replaces the text
+        oFrom.SetWindowText ( L"busy" );
+        TF_CHECK_EQ(CStatic_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oBody, nullptr), 4);
+        TF_CHECK(StaticSnapshot(oTo) == StaticSnapshot(oFrom));
+        TF_CHECK_EQ(CControl_ChildCount(oBody), 1);       // one Text, not two
+
+        // The same image twice: the same handle shown, and nothing leaked
+        // into the properties (the recorded ID still serialises)
+        const P3PmsgItem oImg = ImageBody ( CStatic_ImageIcon, kIconWarning );
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, oImg, nullptr), 0);
+        const StaticState oIconOnce = StaticSnapshot ( oIcon );
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, oImg, nullptr), 0);
+        TF_CHECK(StaticSnapshot(oIcon) == oIconOnce);
+        P3PmsgItem oBack ( L"Static", P3PmsgData() );
+        CStatic_Serialise ( oIcon, oBack );
+        TF_CHECK_EQ(AttrInt(oBack, L"ImageId"), kIconWarning);
+    }
+
+    TF_CASE("static pair: replace (text follows the body; Image 0 clears; no Image keeps the program's)")
+    {
+        ControlHost oHost;
+        CStatic     oTo, oIcon;
+        TF_CHECK(MakeStatic(oTo, oHost, 1402) && MakeStatic(oIcon, oHost, 1403, SS_ICON));
+        oTo.SetWindowText ( L"a much longer old label" );
+        P3PmsgItem oBody ( L"Static", P3PmsgData() );
+        oBody.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"new") );
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oBody, nullptr), 3);
+        TF_CHECK(StaticSnapshot(oTo).strText == L"new");
+        // No Text clears the text
+        P3PmsgItem oBare ( L"Static", P3PmsgData() );
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oBare, nullptr), 0);
+        TF_CHECK_EQ(oTo.GetWindowTextLength(), 0);
+
+        // An image from the body replaces the one before it
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, ImageBody(CStatic_ImageIcon, kIconInfo), nullptr), 0);
+        const HANDLE hInfo = StaticSnapshot(oIcon).hImage;
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, ImageBody(CStatic_ImageIcon, kIconWarning), nullptr), 0);
+        TF_CHECK(StaticSnapshot(oIcon).hImage != nullptr && StaticSnapshot(oIcon).hImage != hInfo);
+        // Image 0 clears it, and serialises back as 0
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, ImageBody(CStatic_ImageNone, 0), nullptr), 0);
+        TF_CHECK(StaticSnapshot(oIcon).hImage == nullptr);
+        P3PmsgItem oNone ( L"Static", P3PmsgData() );
+        CStatic_Serialise ( oIcon, oNone );
+        TF_CHECK(HasAttr(oNone, L"Image"));
+        TF_CHECK_EQ(AttrInt(oNone, L"Image"), CStatic_ImageNone);
+
+        // The program sets its own icon: no ID is known, so none is written,
+        // and a body with no Image leaves the program's icon alone
+        const HICON hOwn = (HICON)::LoadImageW ( nullptr, MAKEINTRESOURCEW(kIconInfo), IMAGE_ICON
+                                               , 0, 0, LR_SHARED | LR_DEFAULTSIZE );
+        oIcon.SetIcon ( hOwn );
+        P3PmsgItem oOwn ( L"Static", P3PmsgData() );
+        CStatic_Serialise ( oIcon, oOwn );
+        TF_CHECK(!HasAttr(oOwn, L"Image"));
+        TF_CHECK(!HasAttr(oOwn, L"ImageId"));
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, oBare, nullptr), 0);
+        TF_CHECK(StaticSnapshot(oIcon).hImage == (HANDLE)hOwn);
+        // and an item that once carried an image loses it when re-serialised
+        CStatic_Serialise ( oIcon, oNone );
+        TF_CHECK(!HasAttr(oNone, L"Image"));
+    }
+
+    TF_CASE("static pair: rejection (newer @v, bad types, kinds, IDs, missing image, text on an image)")
+    {
+        ControlHost oHost;
+        CStatic     oTo, oIcon, oBmp;
+        TF_CHECK(MakeStatic(oTo, oHost, 1402) && MakeStatic(oIcon, oHost, 1403, SS_ICON)
+              && MakeStatic(oBmp, oHost, 1404, SS_BITMAP));
+        oTo.SetWindowText ( L"keep me" );
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, ImageBody(CStatic_ImageIcon, kIconInfo), nullptr), 0);
+        TF_CHECK_EQ(CStatic_Deserialise(oBmp,  ImageBody(CStatic_ImageBitmap, kBmpCheck), nullptr), 0);
+        const StaticState oKept = StaticSnapshot ( oTo ), oIconKept = StaticSnapshot ( oIcon )
+                        , oBmpKept = StaticSnapshot ( oBmp );
+        auto Reject = [&]( CStatic& oCtrl, const P3PmsgItem& b, const StaticState& oWas )
+        {
+            TF_CHECK_EQ(CStatic_Deserialise(oCtrl, b, nullptr), -1);
+            TF_CHECK(StaticSnapshot(oCtrl) == oWas);
+        };
+
+        { P3PmsgItem b ( L"Static", P3PmsgData() ); b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"x") );
+          SetAttrInt ( b, L"v", 2 ); Reject ( oTo, b, oKept ); }
+        { P3PmsgItem b ( L"Static", P3PmsgData() ); b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((INT32)42) );
+          Reject ( oTo, b, oKept ); }
+        { CString strLong ( L'x', CStatic_DeserialiseMaxChars + 1 );
+          P3PmsgItem b ( L"Static", P3PmsgData() ); b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((LPCWSTR)strLong) );
+          Reject ( oTo, b, oKept ); }
+        // Kinds: unknown, and one the control cannot show (both ways)
+        Reject ( oIcon, ImageBody ( 3, kIconInfo ), oIconKept );
+        Reject ( oIcon, ImageBody ( -1, kIconInfo ), oIconKept );
+        Reject ( oIcon, ImageBody ( CStatic_ImageBitmap, kBmpClose ), oIconKept );
+        Reject ( oBmp,  ImageBody ( CStatic_ImageIcon, kIconInfo ), oBmpKept );
+        Reject ( oTo,   ImageBody ( CStatic_ImageIcon, kIconInfo ), oKept );
+        // IDs: missing, out of range, wrong type
+        { P3PmsgItem b ( L"Static", P3PmsgData() ); SetAttrInt ( b, L"Image", CStatic_ImageIcon );
+          Reject ( oIcon, b, oIconKept ); }
+        Reject ( oIcon, ImageBody ( CStatic_ImageIcon, 0 ),      oIconKept );
+        Reject ( oIcon, ImageBody ( CStatic_ImageIcon, 0x10000 ), oIconKept );
+        Reject ( oIcon, ImageBody ( CStatic_ImageIcon, -5 ),     oIconKept );
+        { P3PmsgItem b ( L"Static", P3PmsgData() ); SetAttrInt ( b, L"Image", CStatic_ImageIcon );
+          b.r_Attr().DeclareItem ( L"ImageId", P3PmsgData(L"32516"), true );
+          Reject ( oIcon, b, oIconKept ); }
+        { P3PmsgItem b ( L"Static", P3PmsgData() ); b.r_Attr().DeclareItem ( L"Image", P3PmsgData(L"1"), true );
+          Reject ( oIcon, b, oIconKept ); }
+        // An ID with no such resource
+        Reject ( oIcon, ImageBody ( CStatic_ImageIcon, 1 ), oIconKept );
+        Reject ( oBmp,  ImageBody ( CStatic_ImageBitmap, 1 ), oBmpKept );
+        // Text for an image control (Windows would read it as a resource name)
+        { P3PmsgItem b = ImageBody ( CStatic_ImageIcon, kIconWarning );
+          b.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"#32515") );
+          Reject ( oIcon, b, oIconKept ); }
+        // After all that, the recorded image still serialises
+        P3PmsgItem oBack ( L"Static", P3PmsgData() );
+        CStatic_Serialise ( oIcon, oBack );
+        TF_CHECK_EQ(AttrInt(oBack, L"ImageId"), kIconInfo);
+        // Text at the limit is fine
+        CString strMax ( L'x', CStatic_DeserialiseMaxChars );
+        P3PmsgItem oMax ( L"Static", P3PmsgData() );
+        oMax.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData((LPCWSTR)strMax) );
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oMax, nullptr), CStatic_DeserialiseMaxChars);
+    }
+
+    TF_CASE("static pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost oHost;
+        CStatic     oTo, oIcon;
+        TF_CHECK(MakeStatic(oTo, oHost, 1402) && MakeStatic(oIcon, oHost, 1403, SS_ICON));
+        P3PmsgItem oBody ( L"Static", P3PmsgData() );
+        oBody.r_Desc() += P3PmsgItem ( L"Text", P3PmsgData(L"label") );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oBody, nullptr), 5);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+
+        const P3PmsgItem oImg = ImageBody ( CStatic_ImageIcon, kIconInfo );
+        const std::string strImg = BodyImage ( oImg );
+        TF_CHECK_EQ(CStatic_Deserialise(oIcon, oImg, nullptr), 0);
+        TF_CHECK_EQ(BodyImage(oImg), strImg);
+
+        // A bare body is read without anything being declared in it
+        P3PmsgItem oBare ( L"Static", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CStatic_Deserialise(oTo, oBare, nullptr), 0);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed());
+        TF_CHECK(!oBare.IsDescendant());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CProgressCtrl_Serialise / CProgressCtrl_Deserialise
+// ---------------------------------------------------------------------------
+
+struct ProgressState
+{
+    int  nLower = 0, nUpper = 0, nPos = 0, nState = 0;
+    bool bMarquee = false;
+    bool operator == ( const ProgressState& o ) const
+    { return nLower == o.nLower && nUpper == o.nUpper && nPos == o.nPos
+          && nState == o.nState && bMarquee == o.bMarquee; }
+};
+
+static ProgressState ProgressSnapshot ( CProgressCtrl& oBar )
+{
+    ProgressState oState;
+    oBar.GetRange ( oState.nLower, oState.nUpper );
+    oState.nPos     = oBar.GetPos ( );
+    oState.nState   = (int)oBar.SendMessage ( PBM_GETSTATE );
+    oState.bMarquee = ( oBar.GetStyle() & PBS_MARQUEE ) != 0;
+    return oState;
+}
+
+static bool MakeProgress ( CProgressCtrl& oBar, ControlHost& oHost, UINT nID )
+{
+    return oBar.Create ( WS_CHILD, CRect(0, 0, 200, 20), oHost.Parent(), nID ) != FALSE;
+}
+
+// The reference content: a negative range, a position inside it, paused
+static void FillProgress ( CProgressCtrl& oBar )
+{
+    oBar.SetRange32 ( -50, 250 );
+    oBar.SetPos ( 120 );
+    oBar.SendMessage ( PBM_SETSTATE, PBST_PAUSED );
+}
+
+static void ProgressPair_Cases()
+{
+    TF_CASE("progress pair: round trip (range, position, state, marquee)")
+    {
+        ControlHost   oHost;
+        CProgressCtrl oFrom, oTo;
+        TF_CHECK(MakeProgress(oFrom, oHost, 1501) && MakeProgress(oTo, oHost, 1502));
+        FillProgress ( oFrom );
+        TF_CHECK_EQ(ProgressSnapshot(oFrom).nState, (int)PBST_PAUSED);    // the fill took
+        P3PmsgItem oBody ( L"Progress", P3PmsgData() );
+        TF_CHECK(CProgressCtrl_Serialise(oFrom, oBody));
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(ProgressSnapshot(oTo) == ProgressSnapshot(oFrom));
+        TF_CHECK_EQ(ProgressSnapshot(oTo).nPos, 120);
+
+        // A marquee: the style travels, and the position under it is kept
+        oFrom.SendMessage ( PBM_SETSTATE, PBST_NORMAL );
+        oFrom.ModifyStyle ( 0, PBS_MARQUEE );
+        oFrom.SetMarquee ( TRUE, 0 );
+        P3PmsgItem oMarquee ( L"Progress", P3PmsgData() );
+        TF_CHECK(CProgressCtrl_Serialise(oFrom, oMarquee));
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oMarquee));
+        TF_CHECK(ProgressSnapshot(oTo).bMarquee);
+        TF_CHECK(ProgressSnapshot(oTo) == ProgressSnapshot(oFrom));
+    }
+
+    TF_CASE("progress pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost   oHost;
+        CProgressCtrl oFrom, oTo;
+        TF_CHECK(MakeProgress(oFrom, oHost, 1501) && MakeProgress(oTo, oHost, 1502));
+        FillProgress ( oFrom );
+        P3PmsgItem oBody ( L"Progress", P3PmsgData() );
+        CProgressCtrl_Serialise ( oFrom, oBody );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBody));
+        const ProgressState oOnce = ProgressSnapshot ( oTo );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(ProgressSnapshot(oTo) == oOnce);
+        // Serialising into the same item again replaces every field
+        oFrom.SetRange32 ( 0, 10 );
+        oFrom.SetPos ( 7 );
+        oFrom.SendMessage ( PBM_SETSTATE, PBST_ERROR );
+        TF_CHECK(CProgressCtrl_Serialise(oFrom, oBody));
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(ProgressSnapshot(oTo) == ProgressSnapshot(oFrom));
+        TF_CHECK_EQ((int)oBody.r_Attr().GetCount(), 6);   // v and five fields, not more
+    }
+
+    TF_CASE("progress pair: replace (every field follows the body; an empty body is 0 of 0..100)")
+    {
+        ControlHost   oHost;
+        CProgressCtrl oTo;
+        TF_CHECK(MakeProgress(oTo, oHost, 1502));
+        FillProgress ( oTo );
+        oTo.ModifyStyle ( 0, PBS_MARQUEE );
+        oTo.SetMarquee ( TRUE, 0 );
+        P3PmsgItem oBody ( L"Progress", P3PmsgData() );
+        SetAttrInt ( oBody, L"Upper", 8 );
+        SetAttrInt ( oBody, L"Pos",   3 );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBody));
+        ProgressState oWant;
+        oWant.nLower = 0; oWant.nUpper = 8; oWant.nPos = 3; oWant.nState = PBST_NORMAL; oWant.bMarquee = false;
+        TF_CHECK(ProgressSnapshot(oTo) == oWant);           // marquee stopped, state back to normal
+
+        P3PmsgItem oBare ( L"Progress", P3PmsgData() );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBare));
+        oWant.nUpper = 100; oWant.nPos = 0;
+        TF_CHECK(ProgressSnapshot(oTo) == oWant);
+    }
+
+    TF_CASE("progress pair: rejection (newer @v, bad types, range, position, state, marquee)")
+    {
+        ControlHost   oHost;
+        CProgressCtrl oFrom, oTo;
+        TF_CHECK(MakeProgress(oFrom, oHost, 1501) && MakeProgress(oTo, oHost, 1502));
+        FillProgress ( oFrom );
+        oTo.SetRange32 ( 10, 20 );
+        oTo.SetPos ( 15 );
+        oTo.SendMessage ( PBM_SETSTATE, PBST_ERROR );
+        const ProgressState oKept = ProgressSnapshot ( oTo );
+        auto Reject = [&]( const P3PmsgItem& b )
+        {
+            TF_CHECK(!CProgressCtrl_Deserialise(oTo, b));
+            TF_CHECK(ProgressSnapshot(oTo) == oKept);
+        };
+        auto Fresh = [&]( LPCWSTR lpszName, int nValue )
+        {
+            P3PmsgItem b ( L"Progress", P3PmsgData() );
+            CProgressCtrl_Serialise ( oFrom, b );
+            SetAttrInt ( b, lpszName, nValue );
+            return b;
+        };
+        Reject ( Fresh ( L"v", 2 ) );
+        Reject ( Fresh ( L"Upper", -50 ) );          // Upper == Lower
+        Reject ( Fresh ( L"Upper", -60 ) );          // Upper below Lower
+        Reject ( Fresh ( L"Pos", 251 ) );
+        Reject ( Fresh ( L"Pos", -51 ) );
+        Reject ( Fresh ( L"State", 0 ) );
+        Reject ( Fresh ( L"State", 4 ) );
+        Reject ( Fresh ( L"Marquee", 2 ) );
+        Reject ( Fresh ( L"Marquee", -1 ) );
+        { P3PmsgItem b = Fresh ( L"Pos", 0 ); b.r_Attr().DeclareItem ( L"Pos", P3PmsgData(L"0"), true ); Reject ( b ); }
+        { P3PmsgItem b = Fresh ( L"Pos", 0 ); b.r_Attr().DeclareItem ( L"Lower", P3PmsgData((INT64)1 << 40), true ); Reject ( b ); }
+        // Absent Pos reads as Lower, so a range that starts above 0 is fine
+        P3PmsgItem oNoPos ( L"Progress", P3PmsgData() );
+        SetAttrInt ( oNoPos, L"Lower", 5 );
+        SetAttrInt ( oNoPos, L"Upper", 9 );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oNoPos));
+        TF_CHECK_EQ(oTo.GetPos(), 5);
+    }
+
+    TF_CASE("progress pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost   oHost;
+        CProgressCtrl oFrom, oTo;
+        TF_CHECK(MakeProgress(oFrom, oHost, 1501) && MakeProgress(oTo, oHost, 1502));
+        FillProgress ( oFrom );
+        P3PmsgItem oBody ( L"Progress", P3PmsgData() );
+        CProgressCtrl_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBody));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+
+        P3PmsgItem oBare ( L"Progress", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oBare));
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed());
+        TF_CHECK(!oBare.IsDescendant());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CButton_Serialise / CButton_Deserialise, and the radio group pair
+// ---------------------------------------------------------------------------
+
+static bool MakeButton ( CButton& oButton, ControlHost& oHost, UINT nID, DWORD dwType, DWORD dwExtra = 0 )
+{
+    return oButton.Create ( _T("b"), WS_CHILD | dwType | dwExtra, CRect(0, 0, 100, 20)
+                          , oHost.Parent(), nID ) != FALSE;
+}
+
+static void ButtonPair_Cases()
+{
+    TF_CASE("button pair: round trip (two-state, three-state, radio)")
+    {
+        ControlHost oHost;
+        CButton     oFrom, oTo, oTri, oTriTo, oRadio, oRadioTo;
+        TF_CHECK(MakeButton(oFrom, oHost, 1601, BS_AUTOCHECKBOX) && MakeButton(oTo, oHost, 1602, BS_CHECKBOX));
+        oFrom.SetCheck ( BST_CHECKED );
+        P3PmsgItem oBody ( L"Button", P3PmsgData() );
+        TF_CHECK_EQ(CButton_Serialise(oFrom, oBody), (int)BST_CHECKED);
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBody), (int)BST_CHECKED);
+        TF_CHECK_EQ(oTo.GetCheck(), (int)BST_CHECKED);
+
+        TF_CHECK(MakeButton(oTri, oHost, 1603, BS_AUTO3STATE) && MakeButton(oTriTo, oHost, 1604, BS_3STATE));
+        oTri.SetCheck ( BST_INDETERMINATE );
+        P3PmsgItem oTriBody ( L"Button", P3PmsgData() );
+        TF_CHECK_EQ(CButton_Serialise(oTri, oTriBody), (int)BST_INDETERMINATE);
+        TF_CHECK_EQ(CButton_Deserialise(oTriTo, oTriBody), (int)BST_INDETERMINATE);
+        TF_CHECK_EQ(oTriTo.GetCheck(), (int)BST_INDETERMINATE);
+
+        TF_CHECK(MakeButton(oRadio, oHost, 1605, BS_AUTORADIOBUTTON, WS_GROUP)
+              && MakeButton(oRadioTo, oHost, 1606, BS_RADIOBUTTON, WS_GROUP));
+        oRadio.SetCheck ( BST_CHECKED );
+        P3PmsgItem oRadioBody ( L"Button", P3PmsgData() );
+        TF_CHECK_EQ(CButton_Serialise(oRadio, oRadioBody), (int)BST_CHECKED);
+        TF_CHECK_EQ(CButton_Deserialise(oRadioTo, oRadioBody), (int)BST_CHECKED);
+        TF_CHECK_EQ(oRadioTo.GetCheck(), (int)BST_CHECKED);
+    }
+
+    TF_CASE("button pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CButton     oFrom, oTo;
+        TF_CHECK(MakeButton(oFrom, oHost, 1601, BS_AUTO3STATE) && MakeButton(oTo, oHost, 1602, BS_AUTO3STATE));
+        oFrom.SetCheck ( BST_INDETERMINATE );
+        P3PmsgItem oBody ( L"Button", P3PmsgData() );
+        CButton_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBody), (int)BST_INDETERMINATE);
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBody), (int)BST_INDETERMINATE);
+        TF_CHECK_EQ(oTo.GetCheck(), (int)BST_INDETERMINATE);
+        oFrom.SetCheck ( BST_UNCHECKED );
+        TF_CHECK_EQ(CButton_Serialise(oFrom, oBody), (int)BST_UNCHECKED);   // replaces Check
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBody), (int)BST_UNCHECKED);
+        TF_CHECK_EQ((int)oBody.r_Attr().GetCount(), 2);                     // v and Check
+    }
+
+    TF_CASE("button pair: replace (the body's state wins; an empty body unchecks)")
+    {
+        ControlHost oHost;
+        CButton     oTo;
+        TF_CHECK(MakeButton(oTo, oHost, 1602, BS_AUTO3STATE));
+        oTo.SetCheck ( BST_INDETERMINATE );
+        P3PmsgItem oBody ( L"Button", P3PmsgData() );
+        SetAttrInt ( oBody, L"Check", BST_CHECKED );
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBody), (int)BST_CHECKED);
+        TF_CHECK_EQ(oTo.GetCheck(), (int)BST_CHECKED);
+        P3PmsgItem oBare ( L"Button", P3PmsgData() );
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBare), (int)BST_UNCHECKED);
+        TF_CHECK_EQ(oTo.GetCheck(), (int)BST_UNCHECKED);
+    }
+
+    TF_CASE("button pair: rejection (newer @v, bad type and value, indeterminate on two-state, push buttons)")
+    {
+        ControlHost oHost;
+        CButton     oTo, oTri, oPush, oGroup;
+        TF_CHECK(MakeButton(oTo, oHost, 1602, BS_AUTOCHECKBOX) && MakeButton(oTri, oHost, 1603, BS_AUTO3STATE)
+              && MakeButton(oPush, oHost, 1604, BS_PUSHBUTTON) && MakeButton(oGroup, oHost, 1605, BS_GROUPBOX));
+        oTo.SetCheck ( BST_CHECKED );
+        oTri.SetCheck ( BST_INDETERMINATE );
+        auto Body = []( LPCWSTR lpszName, int nValue )
+        {
+            P3PmsgItem b ( L"Button", P3PmsgData() );
+            SetAttrInt ( b, lpszName, nValue );
+            return b;
+        };
+        TF_CHECK_EQ(CButton_Deserialise(oTo, Body(L"v", 2)), -1);
+        TF_CHECK_EQ(CButton_Deserialise(oTo, Body(L"Check", 3)), -1);
+        TF_CHECK_EQ(CButton_Deserialise(oTo, Body(L"Check", -1)), -1);
+        TF_CHECK_EQ(CButton_Deserialise(oTo, Body(L"Check", BST_INDETERMINATE)), -1);   // two-state
+        { P3PmsgItem b ( L"Button", P3PmsgData() ); b.r_Attr().DeclareItem ( L"Check", P3PmsgData(L"1"), true );
+          TF_CHECK_EQ(CButton_Deserialise(oTo, b), -1); }
+        TF_CHECK_EQ(oTo.GetCheck(), (int)BST_CHECKED);
+        TF_CHECK_EQ(CButton_Deserialise(oTri, Body(L"Check", 4)), -1);
+        TF_CHECK_EQ(oTri.GetCheck(), (int)BST_INDETERMINATE);
+        // No check state: refused both ways, nothing written
+        P3PmsgItem oPushBody ( L"Button", P3PmsgData() );
+        TF_CHECK_EQ(CButton_Serialise(oPush, oPushBody), -1);
+        TF_CHECK(!oPushBody.IsAttributed());
+        TF_CHECK_EQ(CButton_Deserialise(oPush, Body(L"Check", 1)), -1);
+        TF_CHECK_EQ(CButton_Serialise(oGroup, oPushBody), -1);
+        TF_CHECK_EQ(CButton_Deserialise(oGroup, Body(L"Check", 1)), -1);
+    }
+
+    TF_CASE("button pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost oHost;
+        CButton     oFrom, oTo;
+        TF_CHECK(MakeButton(oFrom, oHost, 1601, BS_AUTO3STATE) && MakeButton(oTo, oHost, 1602, BS_AUTO3STATE));
+        oFrom.SetCheck ( BST_INDETERMINATE );
+        P3PmsgItem oBody ( L"Button", P3PmsgData() );
+        CButton_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(CButton_Deserialise(oTo, oBody) >= 0);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        P3PmsgItem oBare ( L"Button", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CButton_Deserialise(oTo, oBare), 0);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed());
+    }
+}
+
+// Four radio buttons, IDs nFirst..nFirst+3, the first starting the group
+static bool MakeRadios ( CButton (&aRadios)[4], ControlHost& oHost, UINT nFirst )
+{
+    bool bOk = true;
+    for ( int i = 0; i < 4; i++ )
+      bOk = MakeButton ( aRadios[i], oHost, nFirst + i, BS_AUTORADIOBUTTON, i == 0 ? WS_GROUP : 0 ) && bOk;
+    return bOk;
+}
+
+static int CheckedIndex ( CButton (&aRadios)[4] )
+{
+    int nSel = -1, nChecked = 0;
+    for ( int i = 0; i < 4; i++ )
+      if ( aRadios[i].GetCheck() == BST_CHECKED ) { nSel = i; ++nChecked; }
+    return nChecked > 1 ? -2 : nSel;      // -2: more than one, which must never happen
+}
+
+static void RadioGroup_Cases()
+{
+    TF_CASE("radio group: round trip (the checked index travels)")
+    {
+        ControlHost oHost;
+        CButton     aFrom[4], aTo[4];
+        TF_CHECK(MakeRadios(aFrom, oHost, 1700) && MakeRadios(aTo, oHost, 1710));
+        aFrom[2].SetCheck ( BST_CHECKED );
+        P3PmsgItem oBody ( L"Group", P3PmsgData() );
+        TF_CHECK(CButton_SerialiseRadioGroup(*oHost.Parent(), 1700, 1703, oBody));
+        TF_CHECK_EQ(AttrInt(oBody, L"Count"), 4);
+        TF_CHECK_EQ(AttrInt(oBody, L"Sel"), 2);
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK_EQ(CheckedIndex(aTo), 2);
+    }
+
+    TF_CASE("radio group: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CButton     aFrom[4], aTo[4];
+        TF_CHECK(MakeRadios(aFrom, oHost, 1700) && MakeRadios(aTo, oHost, 1710));
+        aFrom[1].SetCheck ( BST_CHECKED );
+        P3PmsgItem oBody ( L"Group", P3PmsgData() );
+        CButton_SerialiseRadioGroup ( *oHost.Parent(), 1700, 1703, oBody );
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK_EQ(CheckedIndex(aTo), 1);
+        aFrom[1].SetCheck ( BST_UNCHECKED );
+        aFrom[3].SetCheck ( BST_CHECKED );
+        TF_CHECK(CButton_SerialiseRadioGroup(*oHost.Parent(), 1700, 1703, oBody));   // replaces Sel
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK_EQ(CheckedIndex(aTo), 3);
+        TF_CHECK_EQ((int)oBody.r_Attr().GetCount(), 3);                               // v, Count, Sel
+    }
+
+    TF_CASE("radio group: replace (the old check is cleared; Sel -1 and an empty body clear all)")
+    {
+        ControlHost oHost;
+        CButton     aTo[4];
+        TF_CHECK(MakeRadios(aTo, oHost, 1710));
+        aTo[0].SetCheck ( BST_CHECKED );
+        aTo[3].SetCheck ( BST_CHECKED );       // a broken group: two checked
+        P3PmsgItem oBody ( L"Group", P3PmsgData() );
+        SetAttrInt ( oBody, L"Sel", 1 );
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK_EQ(CheckedIndex(aTo), 1);
+        SetAttrInt ( oBody, L"Sel", -1 );
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK_EQ(CheckedIndex(aTo), -1);
+        aTo[2].SetCheck ( BST_CHECKED );
+        P3PmsgItem oBare ( L"Group", P3PmsgData() );
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBare));
+        TF_CHECK_EQ(CheckedIndex(aTo), -1);
+    }
+
+    TF_CASE("radio group: rejection (newer @v, Count mismatch, bad Sel, IDs that are not a radio group)")
+    {
+        ControlHost oHost;
+        CButton     aTo[4], oCheck;
+        TF_CHECK(MakeRadios(aTo, oHost, 1710) && MakeButton(oCheck, oHost, 1714, BS_AUTOCHECKBOX));
+        aTo[2].SetCheck ( BST_CHECKED );
+        CWnd& oParent = *oHost.Parent ( );
+        auto Body = []( LPCWSTR lpszName, int nValue )
+        {
+            P3PmsgItem b ( L"Group", P3PmsgData() );
+            SetAttrInt ( b, lpszName, nValue );
+            return b;
+        };
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1713, Body(L"v", 2)));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1713, Body(L"Count", 3)));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1713, Body(L"Count", 5)));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1713, Body(L"Sel", 4)));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1713, Body(L"Sel", -2)));
+        { P3PmsgItem b ( L"Group", P3PmsgData() ); b.r_Attr().DeclareItem ( L"Sel", P3PmsgData(L"1"), true );
+          TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1713, b)); }
+        TF_CHECK_EQ(CheckedIndex(aTo), 2);
+        // IDs that are not a group: a check box in the range, a missing ID,
+        // first after last, and a range over the limit
+        const P3PmsgItem oGood = Body ( L"Sel", 0 );
+        P3PmsgItem oOut ( L"Group", P3PmsgData() );
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1714, oGood));
+        TF_CHECK(!CButton_SerialiseRadioGroup(oParent, 1710, 1714, oOut));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1715, oGood));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1713, 1710, oGood));
+        TF_CHECK(!CButton_DeserialiseRadioGroup(oParent, 1710, 1710 + CButton_RadioGroupMax, oGood));
+        TF_CHECK(!oOut.IsAttributed());
+        TF_CHECK_EQ(CheckedIndex(aTo), 2);
+        // A group of one is still a group
+        TF_CHECK(CButton_DeserialiseRadioGroup(oParent, 1711, 1711, Body(L"Sel", 0)));
+        TF_CHECK_EQ(aTo[1].GetCheck(), (int)BST_CHECKED);
+    }
+
+    TF_CASE("radio group: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost oHost;
+        CButton     aFrom[4], aTo[4];
+        TF_CHECK(MakeRadios(aFrom, oHost, 1700) && MakeRadios(aTo, oHost, 1710));
+        aFrom[3].SetCheck ( BST_CHECKED );
+        P3PmsgItem oBody ( L"Group", P3PmsgData() );
+        CButton_SerialiseRadioGroup ( *oHost.Parent(), 1700, 1703, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBody));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        P3PmsgItem oBare ( L"Group", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK(CButton_DeserialiseRadioGroup(*oHost.Parent(), 1710, 1713, oBare));
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CListBox_Serialise / CListBox_Deserialise, plain and check list boxes
+// ---------------------------------------------------------------------------
+
+struct ListBoxState
+{
+    std::vector<CString>   vText;
+    std::vector<DWORD_PTR> vData;
+    std::vector<int>       vSel, vCheck, vEnabled;
+    int                    nCaret = -1;
+    bool operator == ( const ListBoxState& o ) const
+    {
+        return vText == o.vText && vData == o.vData && vSel == o.vSel &&
+               vCheck == o.vCheck && vEnabled == o.vEnabled && nCaret == o.nCaret;
+    }
+};
+
+static ListBoxState ListBoxSnapshot ( CListBox& oList )
+{
+    ListBoxState   oState;
+    CCheckListBox *pCheck = DYNAMIC_DOWNCAST ( CCheckListBox, &oList );
+    for ( int i = 0; i < oList.GetCount(); i++ )
+    {
+      CString strText;
+      oList.GetText ( i, strText );
+      oState.vText.push_back ( strText );
+      oState.vData.push_back ( oList.GetItemData(i) );
+      oState.vSel.push_back ( oList.GetSel(i) > 0 );
+      if ( pCheck )
+      {
+        oState.vCheck.push_back ( pCheck->GetCheck(i) );
+        oState.vEnabled.push_back ( pCheck->IsEnabled(i) != FALSE );
+      }
+    }
+    if ( oList.GetStyle() & ( LBS_MULTIPLESEL | LBS_EXTENDEDSEL ) )
+      oState.nCaret = oList.GetCaretIndex ( );
+    return oState;
+}
+
+static bool MakeListBox ( CListBox& oList, ControlHost& oHost, UINT nID, DWORD dwExtra = 0 )
+{
+    return oList.Create ( WS_CHILD | WS_VSCROLL | LBS_NOTIFY | dwExtra
+                        , CRect(0, 0, 200, 100), oHost.Parent(), nID ) != FALSE;
+}
+
+// The style goes in before Create, as CCheckListBox's own users do it
+static bool MakeCheckList ( CCheckListBox& oList, ControlHost& oHost, UINT nID, UINT nCheckStyle, DWORD dwExtra = 0 )
+{
+    oList.SetCheckStyle ( nCheckStyle );
+    return oList.Create ( WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS | dwExtra
+                        , CRect(0, 0, 200, 100), oHost.Parent(), nID ) != FALSE;
+}
+
+// Not in alphabetical order, with a duplicate and an empty text, and one
+// item data above 32 bits in a 64-bit build
+static void FillListBox ( CListBox& oList )
+{
+    const DWORD_PTR dwWide = sizeof(DWORD_PTR) == 8 ? (DWORD_PTR)0x123456789AULL : 0xFEDCBA98u;
+    static const LPCTSTR   aText[] = { _T("pear"), _T("apple"), _T(""), _T("pear") };
+    const        DWORD_PTR aData[] = { 10, dwWide, 0, 13 };
+    for ( int i = 0; i < 4; i++ )
+      oList.SetItemData ( oList.InsertString ( -1, aText[i] ), aData[i] );
+}
+
+static void FillCheckList ( CCheckListBox& oList )
+{
+    FillListBox ( oList );
+    oList.SetCheck ( 0, BST_CHECKED );
+    oList.SetCheck ( 3, BST_INDETERMINATE );
+    oList.Enable ( 2, FALSE );
+}
+
+// MFC asserts when an owner-drawn box has no class of its own to draw it
+class OwnerDrawnListBox : public CListBox
+{
+public:
+    virtual void MeasureItem ( LPMEASUREITEMSTRUCT ) override { }
+    virtual void DrawItem    ( LPDRAWITEMSTRUCT )    override { }
+};
+
+static void ListBoxPair_Cases()
+{
+    TF_CASE("list box pair: round trip (single, multiple and extended selection, sorted receiver)")
+    {
+        ControlHost oHost;
+        CListBox    oFrom, oTo, oSorted;
+        TF_CHECK(MakeListBox(oFrom, oHost, 1801) && MakeListBox(oTo, oHost, 1802)
+              && MakeListBox(oSorted, oHost, 1803, LBS_SORT));
+        FillListBox ( oFrom );
+        oFrom.SetCurSel ( 1 );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListBox_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(AttrInt(oBody, L"CurSel"), 1);
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        TF_CHECK(ListBoxSnapshot(oTo) == ListBoxSnapshot(oFrom));
+        TF_CHECK_EQ(oTo.GetCurSel(), 1);
+        TF_CHECK_EQ(CListBox_Deserialise(oSorted, oBody), 4);      // the body's order, not A to Z
+        TF_CHECK(ListBoxSnapshot(oSorted) == ListBoxSnapshot(oFrom));
+
+        for ( DWORD dwStyle : { LBS_MULTIPLESEL, LBS_EXTENDEDSEL } )
+        {
+          CListBox oMany, oManyTo;
+          TF_CHECK(MakeListBox(oMany, oHost, 1804, dwStyle) && MakeListBox(oManyTo, oHost, 1805, dwStyle));
+          FillListBox ( oMany );
+          oMany.SetSel ( 0 );
+          oMany.SetSel ( 3 );
+          oMany.SetCaretIndex ( 2 );
+          P3PmsgItem oManyBody ( L"List", P3PmsgData() );
+          TF_CHECK_EQ(CListBox_Serialise(oMany, oManyBody), 4);
+          TF_CHECK_EQ(AttrInt(oManyBody, L"CurSel"), -1);
+          TF_CHECK_EQ(AttrInt(oManyBody, L"Caret"), 2);
+          TF_CHECK_EQ(CListBox_Deserialise(oManyTo, oManyBody), 4);
+          TF_CHECK_EQ(oManyTo.GetSelCount(), 2);
+          TF_CHECK(ListBoxSnapshot(oManyTo) == ListBoxSnapshot(oMany));
+        }
+    }
+
+    TF_CASE("list box pair: a combo box body is a valid list box body")
+    {
+        ControlHost oHost;
+        CComboBox   oCombo;
+        CListBox    oTo, oMany;
+        TF_CHECK(MakeCombo(oCombo, oHost, 1806) && MakeListBox(oTo, oHost, 1802)
+              && MakeListBox(oMany, oHost, 1804, LBS_MULTIPLESEL));
+        FillCombo ( oCombo );
+        P3PmsgItem oBody ( L"Combo", P3PmsgData() );
+        CComboBox_Serialise ( oCombo, oBody );
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK_EQ(oTo.GetCurSel(), 1);
+        TF_CHECK_EQ(oTo.GetItemData(1), oCombo.GetItemData(1));
+        TF_CHECK_EQ(CListBox_Deserialise(oMany, oBody), 3);
+        TF_CHECK_EQ(oMany.GetSelCount(), 1);
+        TF_CHECK(oMany.GetSel(1) > 0);
+    }
+
+    TF_CASE("list box pair: idempotence (the same body twice gives the same state)")
+    {
+        ControlHost oHost;
+        CListBox    oFrom, oTo;
+        TF_CHECK(MakeListBox(oFrom, oHost, 1801, LBS_EXTENDEDSEL) && MakeListBox(oTo, oHost, 1802, LBS_EXTENDEDSEL));
+        FillListBox ( oFrom );
+        oFrom.SetSel ( 1 );
+        oFrom.SetSel ( 2 );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        CListBox_Serialise ( oFrom, oBody );
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        const ListBoxState oOnce = ListBoxSnapshot ( oTo );
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        TF_CHECK(ListBoxSnapshot(oTo) == oOnce);
+        // Serialising into the same item again replaces it, selection included
+        oFrom.SetSel ( 1, FALSE );
+        oFrom.DeleteString ( 3 );
+        TF_CHECK_EQ(CListBox_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 3);
+        TF_CHECK(ListBoxSnapshot(oTo) == ListBoxSnapshot(oFrom));
+        TF_CHECK_EQ((int)oBody.r_Attr().GetCount(), 3);            // v, CurSel, Caret
+    }
+
+    TF_CASE("list box pair: replace (existing content is gone; an empty body clears)")
+    {
+        ControlHost oHost;
+        CListBox    oFrom, oTo, oMany, oEmpty;
+        TF_CHECK(MakeListBox(oFrom, oHost, 1801) && MakeListBox(oTo, oHost, 1802)
+              && MakeListBox(oMany, oHost, 1803, LBS_MULTIPLESEL) && MakeListBox(oEmpty, oHost, 1804));
+        FillListBox ( oFrom );                                     // nothing selected
+        for ( int i = 0; i < 6; i++ )
+        {
+          oTo.AddString ( _T("old") );
+          oMany.AddString ( _T("old") );
+          oMany.SetSel ( i );
+        }
+        oTo.SetCurSel ( 2 );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListBox_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        TF_CHECK(ListBoxSnapshot(oTo) == ListBoxSnapshot(oFrom));
+        TF_CHECK_EQ(oTo.GetCurSel(), -1);
+        TF_CHECK_EQ(CListBox_Deserialise(oMany, oBody), 4);
+        TF_CHECK_EQ(oMany.GetSelCount(), 0);
+
+        P3PmsgItem oBodyEmpty ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListBox_Serialise(oEmpty, oBodyEmpty), 0);
+        TF_CHECK_EQ(AttrInt(oBodyEmpty, L"Caret"), -1);
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBodyEmpty), 0);
+        TF_CHECK_EQ(oTo.GetCount(), 0);
+        TF_CHECK_EQ(CListBox_Deserialise(oMany, oBodyEmpty), 0);
+        TF_CHECK_EQ(oMany.GetCount(), 0);
+    }
+
+    TF_CASE("list box pair: rejection (newer @v, bad types, what the box cannot show)")
+    {
+        ControlHost oHost;
+        CListBox    oTo, oMany, oNoSel;
+        OwnerDrawnListBox oData;
+        TF_CHECK(MakeListBox(oTo, oHost, 1802) && MakeListBox(oMany, oHost, 1803, LBS_MULTIPLESEL)
+              && MakeListBox(oNoSel, oHost, 1804, LBS_NOSEL)
+              && MakeListBox(oData, oHost, 1805, LBS_OWNERDRAWFIXED));
+        FillListBox ( oTo );
+        oTo.SetCurSel ( 3 );
+        FillListBox ( oMany );
+        oMany.SetSel ( 2 );
+        FillListBox ( oNoSel );
+        const ListBoxState oKept = ListBoxSnapshot ( oTo ), oKeptMany = ListBoxSnapshot ( oMany )
+                         , oKeptNoSel = ListBoxSnapshot ( oNoSel );
+
+        // Two entries; the attribute goes on the body, or on the LAST entry,
+        // so the first is proven not to have been applied
+        auto Body = []( LPCWSTR lpszAttr, const P3PmsgData& oValue, bool bOnEntry )
+        {
+            P3PmsgItem b ( L"List", P3PmsgData() );
+            P3PmsgItem e ( L"two", P3PmsgData((INT32)2) );
+            if ( bOnEntry )
+              e.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            b.r_Desc() += P3PmsgItem ( L"one", P3PmsgData((INT32)1) );
+            b.r_Desc() += e;
+            if ( !bOnEntry )
+              b.r_Attr().DeclareItem ( lpszAttr, oValue, true );
+            return b;
+        };
+        const P3PmsgData oOne ( (INT32)1 ), oTwo ( (INT32)2 ), oZero ( (INT32)0 ), oText ( L"1" );
+        auto Refused = [&]( const P3PmsgItem& b )
+        {
+            return CListBox_Deserialise(oTo, b)   == -1 && ListBoxSnapshot(oTo)   == oKept &&
+                   CListBox_Deserialise(oMany, b) == -1 && ListBoxSnapshot(oMany) == oKeptMany;
+        };
+        TF_CHECK(Refused(Body(L"v",      oTwo,  false)));
+        TF_CHECK(Refused(Body(L"v",      oZero, false)));
+        TF_CHECK(Refused(Body(L"CurSel", oTwo,  false)));          // past the last entry
+        TF_CHECK(Refused(Body(L"CurSel", P3PmsgData((INT32)-2), false)));
+        TF_CHECK(Refused(Body(L"CurSel", oText, false)));
+        TF_CHECK(Refused(Body(L"Caret",  oTwo,  false)));
+        TF_CHECK(Refused(Body(L"Caret",  oText, false)));
+        TF_CHECK(Refused(Body(L"sel",    oText, true)));
+        TF_CHECK(Refused(Body(L"chk",    oText, true)));
+        TF_CHECK(Refused(Body(L"chk",    oOne,  true)));           // no check boxes here
+        TF_CHECK(Refused(Body(L"dis",    oOne,  true)));
+        {
+          P3PmsgItem b ( L"List", P3PmsgData() );                  // item data of the wrong type
+          b.r_Desc() += P3PmsgItem ( L"one", P3PmsgData((INT32)1) );
+          b.r_Desc() += P3PmsgItem ( L"two", P3PmsgData(2.5) );
+          TF_CHECK(Refused(b));
+        }
+
+        // Two selected: refused by a single-selection box, shown by the other
+        {
+          P3PmsgItem b = Body ( L"sel", oOne, true );
+          TF_CHECK_EQ(CListBox_Deserialise(oNoSel, b), -1);        // even one is too many
+          SetAttrInt ( b, L"CurSel", 0 );
+          TF_CHECK_EQ(CListBox_Deserialise(oTo, b), -1);
+          TF_CHECK(ListBoxSnapshot(oTo) == oKept);
+          TF_CHECK_EQ(CListBox_Deserialise(oMany, b), 2);
+          TF_CHECK_EQ(oMany.GetSelCount(), 2);
+        }
+        TF_CHECK(ListBoxSnapshot(oNoSel) == oKeptNoSel);
+        TF_CHECK_EQ(CListBox_Deserialise(oNoSel, Body(L"CurSel", P3PmsgData((INT32)-1), false)), 2);
+
+        // sel and CurSel naming the same entry is one selection
+        {
+          P3PmsgItem b = Body ( L"sel", oOne, true );
+          SetAttrInt ( b, L"CurSel", 1 );
+          TF_CHECK_EQ(CListBox_Deserialise(oTo, b), 2);
+          TF_CHECK_EQ(oTo.GetCurSel(), 1);
+        }
+
+        // Entries that are the program's own data: refused both ways
+        P3PmsgItem oOut ( L"List", P3PmsgData() );
+        oData.AddString ( reinterpret_cast<LPCTSTR>( (DWORD_PTR)0x1234 ) );   // data, not text
+        TF_CHECK_EQ(CListBox_Serialise(oData, oOut), -1);
+        TF_CHECK(!oOut.IsAttributed());
+        TF_CHECK_EQ(CListBox_Deserialise(oData, Body(L"v", oOne, false)), -1);
+        TF_CHECK_EQ(oData.GetCount(), 1);
+    }
+
+    TF_CASE("list box pair: input untouched (the body is identical after deserialise)")
+    {
+        ControlHost   oHost;
+        CCheckListBox oFrom, oTo;
+        TF_CHECK(MakeCheckList(oFrom, oHost, 1801, BS_AUTO3STATE, LBS_MULTIPLESEL)
+              && MakeCheckList(oTo, oHost, 1802, BS_AUTO3STATE, LBS_MULTIPLESEL));
+        FillCheckList ( oFrom );
+        oFrom.SetSel ( 1 );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        CListBox_Serialise ( oFrom, oBody );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        P3PmsgItem oBare ( L"List", P3PmsgData() );
+        const std::string strBare = BodyImage ( oBare );
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBare), 0);
+        TF_CHECK_EQ(BodyImage(oBare), strBare);
+        TF_CHECK(!oBare.IsAttributed() && !oBare.IsDescendant());
+    }
+
+    TF_CASE("check list pair: round trip, idempotence and replace (checks, disabled entries, item data)")
+    {
+        ControlHost   oHost;
+        CCheckListBox oFrom, oTo;
+        TF_CHECK(MakeCheckList(oFrom, oHost, 1811, BS_AUTO3STATE) && MakeCheckList(oTo, oHost, 1812, BS_3STATE));
+        FillCheckList ( oFrom );
+        oFrom.SetCurSel ( 1 );
+        for ( int i = 0; i < 4; i++ )                              // the opposite of what is coming
+        {
+          oTo.AddString ( _T("old") );
+          oTo.SetCheck ( i, BST_CHECKED );
+          oTo.Enable ( i, i == 2 );
+        }
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListBox_Serialise(oFrom, oBody), 4);
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        const ListBoxState oOnce = ListBoxSnapshot ( oTo );
+        TF_CHECK(oOnce == ListBoxSnapshot(oFrom));
+        TF_CHECK_EQ(oTo.GetCheck(0), (int)BST_CHECKED);
+        TF_CHECK_EQ(oTo.GetCheck(1), (int)BST_UNCHECKED);
+        TF_CHECK_EQ(oTo.GetCheck(3), (int)BST_INDETERMINATE);
+        TF_CHECK(!oTo.IsEnabled(2) && oTo.IsEnabled(3));
+        TF_CHECK_EQ(oTo.GetItemData(3), (DWORD_PTR)13);            // not MFC's check record
+        TF_CHECK_EQ(CListBox_Deserialise(oTo, oBody), 4);
+        TF_CHECK(ListBoxSnapshot(oTo) == oOnce);
+    }
+
+    TF_CASE("check list pair: rejection (chk out of range, indeterminate on two-state, checks on a plain box)")
+    {
+        ControlHost   oHost;
+        CCheckListBox oTri, oTwo;
+        CListBox      oPlain;
+        TF_CHECK(MakeCheckList(oTri, oHost, 1811, BS_AUTO3STATE) && MakeCheckList(oTwo, oHost, 1812, BS_AUTOCHECKBOX)
+              && MakeListBox(oPlain, oHost, 1813));
+        FillCheckList ( oTri );
+        FillListBox ( oTwo );
+        oTwo.SetCheck ( 1, BST_CHECKED );
+        oTwo.Enable ( 0, FALSE );
+        const ListBoxState oKeptTri = ListBoxSnapshot ( oTri ), oKeptTwo = ListBoxSnapshot ( oTwo );
+        auto Body = []( int nCheck )
+        {
+            P3PmsgItem b ( L"List", P3PmsgData() );
+            P3PmsgItem e ( L"one", P3PmsgData((INT32)1) );
+            SetAttrInt ( e, L"chk", nCheck );
+            b.r_Desc() += e;
+            return b;
+        };
+        TF_CHECK_EQ(CListBox_Deserialise(oTri, Body(3)), -1);
+        TF_CHECK_EQ(CListBox_Deserialise(oTri, Body(-1)), -1);
+        TF_CHECK(ListBoxSnapshot(oTri) == oKeptTri);
+        TF_CHECK_EQ(CListBox_Deserialise(oTwo, Body(BST_INDETERMINATE)), -1);
+        TF_CHECK(ListBoxSnapshot(oTwo) == oKeptTwo);
+        P3PmsgItem oChecks ( L"List", P3PmsgData() );
+        CListBox_Serialise ( oTri, oChecks );
+        TF_CHECK_EQ(CListBox_Deserialise(oPlain, oChecks), -1);
+        TF_CHECK_EQ(oPlain.GetCount(), 0);
+        TF_CHECK_EQ(CListBox_Deserialise(oPlain, Body(0)), 1);     // unchecked is showable
+        // The other way round: a plain body in a check list is all unchecked
+        P3PmsgItem oPlainBody ( L"List", P3PmsgData() );
+        CListBox_Serialise ( oPlain, oPlainBody );
+        TF_CHECK_EQ(CListBox_Deserialise(oTwo, oPlainBody), 1);
+        TF_CHECK_EQ(oTwo.GetCheck(0), (int)BST_UNCHECKED);
+        TF_CHECK(oTwo.IsEnabled(0));
+    }
+}
+
+// ---------------------------------------------------------------------------
+void RunControlBridgeSuite()
+{
+    Harness_Cases();
+    ComboPair_Cases();
+    ListPair_Cases();
+    HeaderPair_Cases();
+    EditPair_Cases();
+    StaticPair_Cases();
+    ProgressPair_Cases();
+    ButtonPair_Cases();
+    RadioGroup_Cases();
+    ListBoxPair_Cases();
+}
