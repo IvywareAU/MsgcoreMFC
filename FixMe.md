@@ -9,7 +9,9 @@ that `../TargetcoreMFC/UiBinding.md` binds controls to Targetcore hubs.
 Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) and item 9 (`CDateTimeCtrl`,
 `CMonthCalCtrl`), item 10 (`CRichEditCtrl`), item 11 (`CComboBoxEx`) and item 12 (`CHotKeyCtrl`,
 `CIPAddressCtrl`, `CNetAddressCtrl`) are done (2026-12-17), pairs and adapters. **Phase 2 is
-complete.** Phase 3 is next.
+complete.** Phase 3 started: the `CHeaderCtrl`, `CStatusBarCtrl` and `CToolBarCtrl` layouts are
+done (2026-12-17), with an adapter for the status bar. `CReBarCtrl` and the shared bar-state pair
+are next.
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
@@ -168,9 +170,9 @@ by a hub, so they come after the adapters.
 
 | Class | Body |
 |---|---|
-| `CHeaderCtrl` | Order, widths, sort arrows. Move the three `CHeaderCtrl_*` helpers from `CListCtrl_Ext` into `CHeaderCtrl_Ext`, keeping them declared through `CListCtrl_Ext.h` so callers still compile. `CListCtrl_SerialiseHeader` then delegates. |
-| `CStatusBarCtrl` | Part widths and text. Text is also a good hub-driven display, so it can move into phase 2 if needed. |
-| `CToolBarCtrl` | Button order and states, replacing `TB_SAVERESTORE`, which writes to the registry |
+| `CHeaderCtrl` | **Done 2026-12-17.** Order, widths, sort arrows, in `CHeaderCtrl_Ext.h`. `CListCtrl_SerialiseHeader` delegates to it, so a saved list layout now keeps order and arrows too. The layout is the old blob of widths plus optional `@Order` and `@Sort`, still `@v` 1: layouts saved before load as they did, and an older reader ignores the new fields. A header with another number of columns takes the widths only. The three `CHeaderCtrl_*` helpers moved here, exported names unchanged, still declared through `CListCtrl_Ext.h`. `CHeaderCtrl_GetItemText` was declared without its column, a form that was never defined, so nobody could link it: corrected. |
+| `CStatusBarCtrl` | **Done 2026-12-17.** One item per part in `CStatusBarCtrl_Ext.h`: text, right edge, `@style`. At most 255 parts, because Windows uses part 255 for the simple text. A bar in simple mode answers every part with that text, so the pair leaves simple mode while it works. An owner-drawn part is refused both ways. Not for a `CStatusBar`, whose panes MFC keeps itself. UiBinding adapter: `UiAdapter_StatusBar`. |
+| `CToolBarCtrl` | **Done 2026-12-17.** One item per button in `CToolBarCtrl_Ext.h`: command ID, `@state`, `@sep` for a separator's width. Replaces `TB_SAVERESTORE`, which writes to the registry. Buttons are moved, never created or deleted, so pictures, texts and data stay. A body naming a button the toolbar does not have is rejected; a button the body does not name is hidden, so a later body can bring it back. |
 | `CReBarCtrl` | Band order, widths, line breaks, visibility |
 | `CToolBar`, `CStatusBar`, `CReBar`, `CDialogBar` | One shared bar-state pair, writing to a `P3PmsgItem` instead of the registry keys `SaveBarState` / `LoadBarState` use. `CToolBar` here includes `CDlgToolBar`. |
 

@@ -59,6 +59,9 @@
 #include "../CRichEditCtrl_Ext.h"
 #include "../CHotKeyCtrl_Ext.h"
 #include "../CIPAddressCtrl_Ext.h"
+#include "../CHeaderCtrl_Ext.h"
+#include "../CStatusBarCtrl_Ext.h"
+#include "../CToolBarCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -3644,6 +3647,542 @@ static void EntryPair_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// Layouts: CHeaderCtrl, CStatusBarCtrl, CToolBarCtrl
+// ---------------------------------------------------------------------------
+
+// Every column as "width/position/arrow"
+static std::vector<CString> HeaderSnapshot ( CHeaderCtrl& o )
+{
+    const int nCount = o.GetItemCount ( );
+    std::vector<int> vOrder ( nCount + 1, -1 );
+    if ( nCount > 0 )
+      o.GetOrderArray ( vOrder.data(), nCount );
+    std::vector<CString> v;
+    for ( int i = 0; i < nCount; i++ )
+    {
+      HDITEM oItem = { };
+      oItem.mask   = HDI_WIDTH | HDI_FORMAT;
+      o.GetItem ( i, &oItem );
+      int nAt = 0;
+      while ( nAt < nCount && vOrder[nAt] != i )
+        ++nAt;
+      CString str;
+      str.Format ( _T("%d/%d/%s"), oItem.cxy, nAt, (oItem.fmt & HDF_SORTUP)   ? _T("up") :
+                                                   (oItem.fmt & HDF_SORTDOWN) ? _T("down") : _T("-") );
+      v.push_back ( str );
+    }
+    return v;
+}
+
+static bool MakeHeader ( CHeaderCtrl& o, CWnd *pParent, UINT nID, std::initializer_list<int> vWidths )
+{
+    if ( !o.Create ( WS_CHILD | HDS_HORZ, CRect(0, 0, 400, 24), pParent, nID ) )
+      return false;
+    int i = 0;
+    for ( int nWidth : vWidths )
+    {
+      HDITEM oItem  = { };
+      oItem.mask    = HDI_TEXT | HDI_WIDTH | HDI_FORMAT;
+      oItem.pszText = const_cast<LPTSTR>( _T("Col") );
+      oItem.cxy     = nWidth;
+      oItem.fmt     = HDF_STRING | HDF_RIGHT;
+      if ( o.InsertItem ( i, &oItem ) != i )
+        return false;
+      ++i;
+    }
+    return true;
+}
+
+static void SetArrow ( CHeaderCtrl& o, int nColumn, int nArrow )
+{
+    HDITEM oItem = { };
+    oItem.mask   = HDI_FORMAT;
+    o.GetItem ( nColumn, &oItem );
+    oItem.fmt   |= nArrow;
+    o.SetItem ( nColumn, &oItem );
+}
+
+static P3PmsgItem HeaderBody ( std::vector<int> vInts )
+{
+    return P3PmsgItem ( L"Header", P3PmsgData((void*)vInts.data(), vInts.size()*sizeof(int)) );
+}
+static void SetAttrInts ( P3PmsgItem& oItem, LPCWSTR lpszName, std::vector<int> vInts )
+{
+    oItem.r_Attr().DeclareItem ( lpszName, P3PmsgData((void*)vInts.data(), vInts.size()*sizeof(int)), true );
+}
+
+// Refuses a change to one column, as a program with a fixed column does
+class HeaderParent : public CWnd
+{
+public:
+    int m_nFixed = -1;
+    bool Make ( )
+    {
+        return CreateEx ( 0, AfxRegisterWndClass(0), _T("HeaderParent"), WS_POPUP
+                        , CRect(0, 0, 400, 300), nullptr, 0 ) != FALSE;
+    }
+   ~HeaderParent ( ) { if ( GetSafeHwnd() ) DestroyWindow ( ); }
+protected:
+    BOOL OnNotify ( WPARAM wParam, LPARAM lParam, LRESULT *pResult ) override
+    {
+        const NMHDR *pHdr = (const NMHDR*)lParam;
+        if ( ( pHdr->code == HDN_ITEMCHANGINGW || pHdr->code == HDN_ITEMCHANGINGA ) &&
+             ((const NMHEADER*)lParam)->iItem == m_nFixed )
+        {
+          *pResult = TRUE;
+          return TRUE;
+        }
+        return CWnd::OnNotify ( wParam, lParam, pResult );
+    }
+};
+
+static void HeaderLayout_Cases()
+{
+    TF_CASE("CHeaderCtrl pair: round trip, idempotence, replace, input untouched")
+    {
+        ControlHost oHost;
+        CHeaderCtrl oFrom, oTo;
+        TF_CHECK(MakeHeader(oFrom, oHost.Parent(), 1901, { 110, 70, 35 }) &&
+                 MakeHeader(oTo,   oHost.Parent(), 1902, { 20, 20, 20 }));
+        int aOrder[3] = { 2, 0, 1 };
+        TF_CHECK(oFrom.SetOrderArray ( 3, aOrder ));
+        SetArrow ( oFrom, 1, HDF_SORTDOWN );
+        SetArrow ( oTo,   0, HDF_SORTUP );                     // must go
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        TF_CHECK(CHeaderCtrl_Serialise(oFrom, oBody));
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(HeaderSnapshot(oTo) == (std::vector<CString>{ _T("110/1/-"), _T("70/2/down"), _T("35/0/-") }));
+        TF_CHECK(HeaderSnapshot(oTo) == HeaderSnapshot(oFrom));
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(HeaderSnapshot(oTo) == HeaderSnapshot(oFrom));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        // What the layout does not carry stays
+        HDITEM oItem = { };
+        oItem.mask   = HDI_FORMAT;
+        oTo.GetItem ( 1, &oItem );
+        TF_CHECK((oItem.fmt & HDF_JUSTIFYMASK) == HDF_RIGHT);
+        CString strText;
+        TF_CHECK(CHeaderCtrl_GetItemText ( &oTo, 1, strText ) && strText == _T("Col"));
+        // Saved again over the same item, and from a header with no columns
+        TF_CHECK(CHeaderCtrl_Serialise(oFrom, oBody));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        CHeaderCtrl oNone;
+        TF_CHECK(MakeHeader(oNone, oHost.Parent(), 1903, { }));
+        TF_CHECK(CHeaderCtrl_Serialise(oNone, oBody));
+        TF_CHECK(oBody.r_Attr().SelectObject(L"Order").IsVoid() && oBody.r_Attr().SelectObject(L"Sort").IsVoid());
+        TF_CHECK(CHeaderCtrl_Deserialise(oNone, oBody));
+    }
+
+    TF_CASE("CHeaderCtrl pair: an older body, and another number of columns")
+    {
+        ControlHost oHost;
+        CHeaderCtrl oTo;
+        TF_CHECK(MakeHeader(oTo, oHost.Parent(), 1902, { 20, 21, 22 }));
+        int aOrder[3] = { 1, 2, 0 };
+        oTo.SetOrderArray ( 3, aOrder );
+        SetArrow ( oTo, 2, HDF_SORTUP );
+        // Widths alone, as written before 4.0.0.0: order and arrows stay
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, HeaderBody({ 3, 50, 60, 70 })));
+        TF_CHECK(HeaderSnapshot(oTo) == (std::vector<CString>{ _T("50/2/-"), _T("60/0/-"), _T("70/1/up") }));
+        // Two columns, then four: widths of the shared ones, and no more
+        P3PmsgItem oTwo = HeaderBody ( { 2, 31, 32 } );
+        SetAttrInts ( oTwo, L"Order", { 1, 0 } );
+        SetAttrInts ( oTwo, L"Sort",  { 1, 0 } );
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, oTwo));
+        TF_CHECK(HeaderSnapshot(oTo) == (std::vector<CString>{ _T("31/2/-"), _T("32/0/-"), _T("70/1/up") }));
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, HeaderBody({ 4, 41, 42, 43, 44 })));
+        TF_CHECK(HeaderSnapshot(oTo) == (std::vector<CString>{ _T("41/2/-"), _T("42/0/-"), _T("43/1/up") }));
+    }
+
+    TF_CASE("CHeaderCtrl pair: rejection, and a parent that refuses")
+    {
+        HeaderParent oParent;
+        CHeaderCtrl  oTo;
+        TF_CHECK(oParent.Make() && MakeHeader(oTo, &oParent, 1902, { 20, 21, 22 }));
+        const std::vector<CString> vKept = HeaderSnapshot ( oTo );
+        auto Refused = [&]( const P3PmsgItem& oBody )
+        {
+            TF_CHECK(!CHeaderCtrl_Deserialise(oTo, oBody));
+            TF_CHECK(HeaderSnapshot(oTo) == vKept);
+        };
+        Refused ( HeaderBody ( { 3, 50, 60 } ) );
+        Refused ( HeaderBody ( { -1, 50 } ) );
+        Refused ( HeaderBody ( { 2, 50, 32768 } ) );
+        Refused ( P3PmsgItem ( L"Header", P3PmsgData() ) );
+        const std::vector<std::vector<int>> vOrders { { 0, 1 }, { 0, 1, 2, 2 }, { 0, 1, 1 }, { 0, 1, 3 }, { 0, 1, -1 } };
+        for ( const std::vector<int>& vOrder : vOrders )
+        {
+          P3PmsgItem oBody = HeaderBody ( { 3, 50, 60, 70 } );
+          SetAttrInts ( oBody, L"Order", vOrder );
+          Refused ( oBody );
+        }
+        const std::vector<std::vector<int>> vSorts { { 0, 1 }, { 0, 0, 2 }, { -2, 0, 0 } };
+        for ( const std::vector<int>& vSort : vSorts )
+        {
+          P3PmsgItem oBody = HeaderBody ( { 3, 50, 60, 70 } );
+          SetAttrInts ( oBody, L"Sort", vSort );
+          Refused ( oBody );
+        }
+        { P3PmsgItem oBody = HeaderBody ( { 3, 50, 60, 70 } );     // not a blob
+          SetAttrInt ( oBody, L"Order", 0 );
+          Refused ( oBody ); }
+        { P3PmsgItem oBody = HeaderBody ( { 3, 50, 60, 70 } );     // newer layout
+          SetAttrInt ( oBody, L"v", 2 );
+          Refused ( oBody ); }
+        // The last column is refused after the others were set: put back
+        P3PmsgItem oBody = HeaderBody ( { 3, 50, 60, 70 } );
+        oParent.m_nFixed = 2;
+        Refused ( oBody );
+        oParent.m_nFixed = -1;
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));             // and it was the parent
+    }
+
+    TF_CASE("header pair: a list's order and arrows")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1301) && MakeList(oTo, oHost, 1302));
+        ThreeColumns ( oFrom, 110, 70, 35 );
+        ThreeColumns ( oTo,    20, 20, 20 );
+        oTo.InsertItem ( 0, _T("row") );
+        int aOrder[3] = { 2, 0, 1 };
+        oFrom.SetColumnOrderArray ( 3, aOrder );
+        SetArrow ( *oFrom.GetHeaderCtrl(), 0, HDF_SORTUP );
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        TF_CHECK(CListCtrl_SerialiseHeader(oFrom, oBody));
+        TF_CHECK(CListCtrl_DeserialiseHeader(oTo, oBody));
+        TF_CHECK(HeaderSnapshot(*oTo.GetHeaderCtrl()) == HeaderSnapshot(*oFrom.GetHeaderCtrl()));
+        // The list itself knows, not only its header
+        int aNow[3] = { 0 };
+        TF_CHECK(oTo.GetColumnOrderArray ( aNow, 3 ) && aNow[0] == 2 && aNow[1] == 0 && aNow[2] == 1);
+        TF_CHECK(Widths(oTo) == Widths(oFrom));
+        CRect oCell;
+        TF_CHECK(oTo.GetSubItemRect ( 0, 1, LVIR_BOUNDS, oCell ));
+        TF_CHECK_EQ(oCell.left,    145);
+        TF_CHECK_EQ(oCell.Width(),  70);
+    }
+}
+
+// Every part as "text|edge|style"
+static std::vector<CString> StatusSnapshot ( CStatusBarCtrl& o )
+{
+    int aEdges[256] = { 0 };
+    const int nCount = o.GetParts ( 256, aEdges );
+    std::vector<CString> v;
+    for ( int i = 0; i < nCount; i++ )
+    {
+      int nStyle = 0;
+      CString strText = o.GetText ( i, &nStyle );
+      CString str;
+      str.Format ( _T("|%d|%d"), aEdges[i], nStyle );
+      v.push_back ( strText + str );
+    }
+    return v;
+}
+
+static bool MakeStatus ( CStatusBarCtrl& o, ControlHost& oHost, UINT nID )
+{
+    return o.Create ( WS_CHILD | CCS_BOTTOM, CRect(0, 0, 400, 20), oHost.Parent(), nID ) != FALSE;
+}
+
+static void FillStatus ( CStatusBarCtrl& o )
+{
+    int aEdges[3] = { 120, 200, -1 };
+    o.SetParts ( 3, aEdges );
+    o.SetText ( _T("Ready"),   0, 0 );
+    o.SetText ( _T("Line 12"), 1, SBT_POPOUT );
+    o.SetText ( _T(""),        2, SBT_NOBORDERS );
+}
+
+static void AddPart ( P3PmsgItem& oBody, LPCWSTR lpszText, const P3PmsgData& oEdge, int nStyle = 0 )
+{
+    P3PmsgItem oItem ( lpszText, oEdge );
+    if ( nStyle )
+      SetAttrInt ( oItem, L"style", nStyle );
+    oBody.r_Desc() += oItem;
+}
+
+static void StatusLayout_Cases()
+{
+    TF_CASE("CStatusBarCtrl pair: round trip, idempotence, replace, input untouched")
+    {
+        ControlHost    oHost;
+        CStatusBarCtrl oFrom, oTo;
+        TF_CHECK(MakeStatus(oFrom, oHost, 1911) && MakeStatus(oTo, oHost, 1912));
+        FillStatus ( oFrom );
+        int aFive[5] = { 10, 20, 30, 40, 50 };
+        oTo.SetParts ( 5, aFive );
+        for ( int i = 0; i < 5; i++ )
+          oTo.SetText ( _T("old"), i, 0 );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CStatusBarCtrl_Serialise(oFrom, oBody), 3);
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(StatusSnapshot(oTo) == StatusSnapshot(oFrom));
+        TF_CHECK_EQ(StatusSnapshot(oTo).size(), (size_t)3);
+        TF_CHECK(oTo.GetText ( 1 ) == _T("Line 12"));
+        TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(StatusSnapshot(oTo) == StatusSnapshot(oFrom));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        TF_CHECK_EQ(CStatusBarCtrl_Serialise(oTo, oBody), 3);        // replaces, does not add
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+    }
+
+    TF_CASE("CStatusBarCtrl pair: long text, icon kept, simple mode")
+    {
+        ControlHost    oHost;
+        CStatusBarCtrl oFrom, oTo;
+        TF_CHECK(MakeStatus(oFrom, oHost, 1911) && MakeStatus(oTo, oHost, 1912));
+        FillStatus ( oFrom );
+        FillStatus ( oTo );
+        const CString strLong ( _T('x'), 1000 );
+        oFrom.SetText ( strLong, 0, 0 );
+        TF_CHECK_EQ(oFrom.GetTextLength(0), 1000);                   // the bar holds it
+        HICON hIcon = ::LoadIcon ( nullptr, IDI_WARNING );
+        oTo.SetIcon ( 1, hIcon );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CStatusBarCtrl_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(oTo.GetText ( 0 ) == strLong);
+        TF_CHECK(oTo.GetIcon ( 1 ) == hIcon);
+        // In simple mode the parts are still what is saved
+        const std::vector<CString> vParts = StatusSnapshot ( oFrom );
+        oFrom.SetSimple ( TRUE );
+        oFrom.SetText ( _T("menu help"), 255, 0 );
+        P3PmsgItem oSimple ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CStatusBarCtrl_Serialise(oFrom, oSimple), 3);
+        TF_CHECK_EQ(BodyImage(oSimple), BodyImage(oBody));
+        TF_CHECK(oFrom.IsSimple ( ) && oFrom.GetText ( 0 ) == _T("menu help"));
+        FillStatus ( oTo );
+        oTo.SetSimple ( TRUE );
+        oTo.SetText ( _T("menu help"), 255, 0 );
+        TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oSimple), 3);
+        TF_CHECK(oTo.IsSimple ( ) && oTo.GetText ( 0 ) == _T("menu help"));
+        oTo.SetSimple ( FALSE );
+        TF_CHECK(StatusSnapshot(oTo) == vParts);
+    }
+
+    TF_CASE("CStatusBarCtrl pair: rejection")
+    {
+        ControlHost    oHost;
+        CStatusBarCtrl oTo;
+        TF_CHECK(MakeStatus(oTo, oHost, 1912));
+        FillStatus ( oTo );
+        const std::vector<CString> vKept = StatusSnapshot ( oTo );
+        auto Refused = [&]( const P3PmsgItem& oBody )
+        {
+            TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oBody), -1);
+            TF_CHECK(StatusSnapshot(oTo) == vKept);
+        };
+        Refused ( P3PmsgItem ( L"Bar", P3PmsgData() ) );             // no parts
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData((INT32)100) ); AddPart ( b, L"b", P3PmsgData((INT32)99) );
+          Refused ( b ); }                                           // runs backwards
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData((INT32)-1) ); AddPart ( b, L"b", P3PmsgData((INT32)99) );
+          Refused ( b ); }                                           // -1 not last
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData((INT32)32768) ); Refused ( b ); }
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData(L"100") ); Refused ( b ); }
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData((INT32)-1), SBT_OWNERDRAW ); Refused ( b ); }
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData((INT32)-1), SBT_NOBORDERS | SBT_POPOUT ); Refused ( b ); }
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          AddPart ( b, L"a", P3PmsgData((INT32)-1) ); SetAttrInt ( b, L"v", 2 ); Refused ( b ); }
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );
+          for ( int i = 0; i < 256; i++ )
+            AddPart ( b, L"a", P3PmsgData((INT32)i) );
+          Refused ( b ); }
+        { P3PmsgItem b ( L"Bar", P3PmsgData() );                     // as many as allowed
+          for ( int i = 0; i < 255; i++ )
+            AddPart ( b, L"a", P3PmsgData((INT32)i) );
+          TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, b), 255); }
+        // An owner-drawn part holds the program's own data: refused both ways
+        FillStatus ( oTo );
+        ::SendMessage ( oTo.m_hWnd, SB_SETTEXT, 1 | SBT_OWNERDRAW, (LPARAM)0x1234 );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CStatusBarCtrl_Serialise(oTo, oBody), -1);
+        AddPart ( oBody, L"a", P3PmsgData((INT32)-1) );
+        TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oBody), -1);
+        TF_CHECK_EQ(oTo.GetParts ( 0, nullptr ), 3);
+    }
+}
+
+// Every button as "id:state", a separator as "|id:width:state"; with bAll its
+// picture and data too
+static std::vector<CString> ToolSnapshot ( CToolBarCtrl& o, bool bAll = false )
+{
+    std::vector<CString> v;
+    for ( int i = 0; i < o.GetButtonCount(); i++ )
+    {
+      TBBUTTON b = { };
+      o.GetButton ( i, &b );
+      CString str, strMore;
+      if ( b.fsStyle & BTNS_SEP )
+        str.Format ( _T("|%d:%d:%d"), b.idCommand, b.iBitmap, b.fsState );
+      else
+        str.Format ( _T("%d:%d"), b.idCommand, b.fsState );
+      if ( bAll )
+        strMore.Format ( _T("/%d/%d/%d"), b.iBitmap, (int)b.dwData, (int)b.iString );
+      v.push_back ( str + strMore );
+    }
+    return v;
+}
+
+static TBBUTTON ToolButton ( int nID, int nImage, DWORD_PTR dwData, BYTE fsStyle = BTNS_BUTTON, BYTE fsState = TBSTATE_ENABLED )
+{
+    TBBUTTON b  = { };
+    b.idCommand = nID;
+    b.iBitmap   = nImage;
+    b.fsState   = fsState;
+    b.fsStyle   = fsStyle;
+    b.dwData    = dwData;
+    b.iString   = -1;
+    return b;
+}
+
+// 11, 12, separator, 13 (check), combo place 50, 14
+static bool MakeTools ( CToolBarCtrl& o, ControlHost& oHost, UINT nID )
+{
+    if ( !o.Create ( WS_CHILD | CCS_NORESIZE | CCS_NOPARENTALIGN, CRect(0, 0, 400, 30), oHost.Parent(), nID ) )
+      return false;
+    o.SetButtonStructSize ( sizeof(TBBUTTON) );
+    TBBUTTON a[6] = { ToolButton ( 11, 0, 111 ), ToolButton ( 12, 1, 112 ), ToolButton ( 0, 8, 0, BTNS_SEP )
+                    , ToolButton ( 13, 2, 113, BTNS_CHECK ), ToolButton ( 50, 90, 150, BTNS_SEP )
+                    , ToolButton ( 14, 3, 114 ) };
+    return o.AddButtons ( 6, a ) != FALSE;
+}
+
+static void AddTool ( P3PmsgItem& oBody, const P3PmsgData& oID, int nState = TBSTATE_ENABLED, int nSep = -1 )
+{
+    P3PmsgItem oItem ( nSep < 0 ? L"Button" : L"Sep", oID );
+    SetAttrInt ( oItem, L"state", nState );
+    if ( nSep >= 0 )
+      SetAttrInt ( oItem, L"sep", nSep );
+    oBody.r_Desc() += oItem;
+}
+
+static void ToolLayout_Cases()
+{
+    TF_CASE("CToolBarCtrl pair: round trip, idempotence, replace, input untouched")
+    {
+        ControlHost  oHost;
+        CToolBarCtrl oFrom, oTo;
+        TF_CHECK(MakeTools(oFrom, oHost, 1921) && MakeTools(oTo, oHost, 1922));
+        // As a user would: 14 first, a second separator, 13 checked, 12 off
+        TF_CHECK(oFrom.MoveButton ( 5, 0 ));
+        TBBUTTON oSep = ToolButton ( 0, 12, 0, BTNS_SEP );
+        TF_CHECK(oFrom.InsertButton ( 1, &oSep ));
+        oFrom.CheckButton  ( 13, TRUE );
+        oFrom.EnableButton ( 12, FALSE );
+        oFrom.HideButton   ( 11, TRUE );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CToolBarCtrl_Serialise(oFrom, oBody), 7);
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oBody), 7);
+        const std::vector<CString> vExpect { _T("14:4"), _T("|0:12:4"), _T("11:12"), _T("12:0"), _T("|0:8:4")
+                                           , _T("13:5"), _T("|50:90:4") };
+        TF_CHECK(ToolSnapshot(oTo) == vExpect);
+        TF_CHECK(ToolSnapshot(oTo, true) == ToolSnapshot(oFrom, true));      // pictures and data moved along
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oBody), 7);
+        TF_CHECK(ToolSnapshot(oTo, true) == ToolSnapshot(oFrom, true));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        TF_CHECK_EQ(CToolBarCtrl_Serialise(oTo, oBody), 7);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+    }
+
+    TF_CASE("CToolBarCtrl pair: a button not named is hidden, and can come back")
+    {
+        ControlHost  oHost;
+        CToolBarCtrl oTo;
+        TF_CHECK(MakeTools(oTo, oHost, 1922));
+        const std::vector<CString> vAll = ToolSnapshot ( oTo, true );
+        P3PmsgItem oAll ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CToolBarCtrl_Serialise(oTo, oAll), 6);
+        P3PmsgItem oTwo ( L"Bar", P3PmsgData() );
+        AddTool ( oTwo, P3PmsgData((INT32)13) );
+        AddTool ( oTwo, P3PmsgData((INT32)50), TBSTATE_ENABLED, 60 );        // and a new width
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oTwo), 2);
+        TF_CHECK(ToolSnapshot(oTo) == (std::vector<CString>{ _T("13:4"), _T("|50:60:4"), _T("11:12"), _T("12:12"), _T("14:12") }));
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oTwo), 2);
+        TF_CHECK_EQ(oTo.GetButtonCount(), 5);
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oAll), 6);
+        TF_CHECK(ToolSnapshot(oTo, true) == vAll);
+        // An empty body shows nothing
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, P3PmsgItem ( L"Bar", P3PmsgData() )), 0);
+        TF_CHECK_EQ(oTo.GetButtonCount(), 5);
+        TF_CHECK(oTo.IsButtonHidden ( 11 ) && oTo.IsButtonHidden ( 14 ));
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oAll), 6);
+        TF_CHECK(ToolSnapshot(oTo, true) == vAll);
+    }
+
+    TF_CASE("CToolBarCtrl pair: buttons that share an ID, and a pressed button")
+    {
+        ControlHost  oHost;
+        CToolBarCtrl oTo;
+        TF_CHECK(MakeTools(oTo, oHost, 1922));
+        TBBUTTON oTwin = ToolButton ( 11, 7, 999 );
+        TF_CHECK(oTo.AddButtons ( 1, &oTwin ));
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        AddTool ( oBody, P3PmsgData((INT32)11), 0 );
+        AddTool ( oBody, P3PmsgData((INT32)11) );
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oBody), 2);
+        const std::vector<CString> v = ToolSnapshot ( oTo, true );
+        TF_CHECK(v[0].Left(8) == _T("11:0/0/1") && v[1].Left(11) == _T("11:4/7/999/"));
+        AddTool ( oBody, P3PmsgData((INT32)11) );                            // a third it does not have
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oBody), -1);
+        TF_CHECK(ToolSnapshot(oTo, true) == v);
+        oTo.PressButton ( 12, TRUE );
+        P3PmsgItem oSaved ( L"Bar", P3PmsgData() );
+        TF_CHECK(CToolBarCtrl_Serialise(oTo, oSaved) > 0);
+        P3PmsgCurs oCurs ( oSaved.r_Desc() );
+        int nSeen = 0;
+        for ( int i = 0; oCurs.Goto ( i ); i++ )
+        {
+          TF_CHECK((AttrInt ( oCurs.r_item(), L"state" ) & TBSTATE_PRESSED) == 0);
+          ++nSeen;
+        }
+        TF_CHECK(nSeen > 0);
+    }
+
+    TF_CASE("CToolBarCtrl pair: rejection")
+    {
+        ControlHost  oHost;
+        CToolBarCtrl oTo;
+        TF_CHECK(MakeTools(oTo, oHost, 1922));
+        const std::vector<CString> vKept = ToolSnapshot ( oTo, true );
+        // Each body is otherwise good: a moved button, then the fault
+        auto Refused = [&]( const P3PmsgData& oID, int nState, int nSep, int nVersion = 1 )
+        {
+            P3PmsgItem b ( L"Bar", P3PmsgData() );
+            AddTool ( b, P3PmsgData((INT32)14) );
+            AddTool ( b, oID, nState, nSep );
+            SetAttrInt ( b, L"v", nVersion );
+            TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, b), -1);
+            TF_CHECK(ToolSnapshot(oTo, true) == vKept);
+        };
+        Refused ( P3PmsgData((INT32)99), TBSTATE_ENABLED, -1 );              // no such button
+        Refused ( P3PmsgData((INT32)14), TBSTATE_ENABLED, -1 );              // named twice
+        Refused ( P3PmsgData((INT32)11), TBSTATE_ENABLED,  5 );              // a button, not a separator
+        Refused ( P3PmsgData((INT32)50), TBSTATE_ENABLED, -1 );              // and the other way
+        Refused ( P3PmsgData((INT32)0),  TBSTATE_ENABLED, -1 );
+        Refused ( P3PmsgData((INT32)11), TBSTATE_PRESSED, -1 );
+        Refused ( P3PmsgData((INT32)11), 0x100,           -1 );
+        Refused ( P3PmsgData((INT32)0),  TBSTATE_ENABLED, 32768 );
+        Refused ( P3PmsgData(L"11"),     TBSTATE_ENABLED, -1 );
+        Refused ( P3PmsgData((INT32)11), TBSTATE_ENABLED, -1, 2 );           // newer layout
+        P3PmsgItem b ( L"Bar", P3PmsgData() );
+        for ( int i = 0; i < CToolBarCtrl_SerialiseMax + 1; i++ )
+          AddTool ( b, P3PmsgData((INT32)0), TBSTATE_ENABLED, 8 );
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, b), -1);
+        TF_CHECK(ToolSnapshot(oTo, true) == vKept);
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -3664,4 +4203,7 @@ void RunControlBridgeSuite()
     RichPair_Cases();
     ComboExPair_Cases();
     EntryPair_Cases();
+    HeaderLayout_Cases();
+    StatusLayout_Cases();
+    ToolLayout_Cases();
 }

@@ -101,88 +101,6 @@ CListCtrl_GridLines ( CListCtrl& oCListCtrl, BOOL bEoD )
 }
 
 //
-//  Fetches column header label
-//
-//  Parameters:  CHeaderCtrl *pHeader
-//               Header control for which column text is to be retreived
-//
-//               int nColumn
-//               Column, zero based
-//
-//  Returns:     LPCTSTR
-//               Column label
-MsgcoreMFC_EXT BOOL
-CHeaderCtrl_GetItemText ( CHeaderCtrl *pHeader, int nColumn, CString& strItemText )
-{
-    TCHAR  lpBuffer[256] = { 0 };
-
-    HDITEM hdi;
-    hdi.mask       = HDI_TEXT;
-    hdi.pszText    = lpBuffer;
-    hdi.cchTextMax = ARRAYSIZE(lpBuffer);
-
-    if ( !pHeader -> GetItem(nColumn, &hdi) )
-      return FALSE;
-    strItemText =  hdi.pszText;
-    return TRUE;
-}
-
-//
-//  Locates column with designated column key
-//
-//  Parameters:  CHeaderCtrl *pHeader
-//               List control header whose items are to be searched
-//
-//               DWORD_PTR
-//               Item key to be located
-//
-//   Result:     int
-//               Index of located item
-//                 0+.. Column index (zero based)
-//                -1... Not located
-MsgcoreMFC_EXT int
-CHeaderCtrl_FindItemLPARAM ( CHeaderCtrl *pHeader, LPARAM lParam )
-{
-    ASSERT(lParam);
-    int    nItems  = pHeader ? pHeader->GetItemCount() : 0;
-    HDITEM oHDITEM;
-    for ( int nc = 0; nc < nItems; nc++ )
-    {
-      ZeroMemory ( &oHDITEM, sizeof(oHDITEM) );
-      oHDITEM.mask = HDI_LPARAM;
-      pHeader -> GetItem ( nc, &oHDITEM );
-      if ( oHDITEM.lParam == lParam )
-        return nc;
-    }
-    // Not located
-    return -1;
-}
-
-//
-//  Sets column header LPARAM
-//
-//  Parameters:  CHeaderCtrl *pHeader
-//               Header control header LPARAM is to be set
-//
-//               LPARAM
-//               Value to be set
-//
-//   Result:     BOOL
-//               Result
-//                 0.. Failed
-//                 ?.. Success
-MsgcoreMFC_EXT BOOL
-CHeaderCtrl_SetItemLPARAM( CHeaderCtrl *pHeader, int nColm, LPARAM lParam )
-{
-    HDITEM oHDITEM;
-           oHDITEM.mask   = HDI_LPARAM;
-           oHDITEM.lParam = lParam;
-    const BOOL bResult = pHeader -> SetItem ( nColm, &oHDITEM );
-    ASSERT(bResult);
-    return bResult;
-}
-
-//
 //  Generates list control column for each passed P3PmsgItem
 //
 //  Parameters:  ClistCtrl& oCListCtrl
@@ -309,72 +227,23 @@ CListCtrl_SwapItems ( CListCtrl& oCListCtrl, int nItem1, int nItem2)
 ///////////////////////////////////////////////////////////////////////////////
 //  P2Pmsg - CListCtrl serialisation helpers
 //  NOTES: Static function for serialising and deserialising header sizing etc
+//       : The layout and its checks are CHeaderCtrl_Ext's
 BOOL
 CListCtrl_SerialiseHeader   ( CListCtrl& oCListCtrl, P3PmsgItem& oItemHeader )
 {
-#define MAX_COLS     512
-#define MAX_COLWIDTH 32767             // Widest column a body may set, in pixels
-    int iaWidths[MAX_COLS+1];
-
-    // Process all columns
-    // NOTES: A list with more than MAX_COLS columns is written as its first
-    //        MAX_COLS.  The count was once written unclamped, so the blob
-    //        was sized from it and read past the end of iaWidths.
-    int nCols = oCListCtrl.GetHeaderCtrl()->GetItemCount();
-    if ( nCols < 0 )
-      nCols = 0;
-    if ( nCols > MAX_COLS )
-      nCols = MAX_COLS;
-    for ( int i = 0; i < nCols; i++ )
-      iaWidths[i+1] = oCListCtrl.GetColumnWidth ( i );
-    iaWidths[0] = nCols++;
-    oItemHeader.r_data() = P3PmsgData ( (void*)iaWidths,nCols*sizeof(iaWidths[0]) );
-    CControl_WriteLayoutVersion ( oItemHeader, CListCtrl_HeaderLayoutVersion );
-
-    // Tidy up, and
-    return TRUE;
+    CHeaderCtrl *pHeader = oCListCtrl.GetHeaderCtrl ( );
+    return pHeader ? CHeaderCtrl_Serialise ( *pHeader, oItemHeader ) : FALSE;
 }
 
 BOOL
 CListCtrl_DeserialiseHeader ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemHeader )
 {
-    // NOTES: The body may have come from another process, so nothing in it
-    //        is trusted: the stored column count is checked against the
-    //        bytes actually stored, and the blob is copied out rather than
-    //        read in place (the payload is not aligned, finding F-S5-3).
-    //      : The whole body is validated before any width is applied.  A
-    //        body that does not validate leaves the control unchanged.
-    //      : Columns the body has and the control does not are ignored, and
-    //        columns the control has and the body does not keep their width.
-    try
-    {
-      if ( !CControl_CheckLayoutVersion ( oItemHeader, CListCtrl_HeaderLayoutVersion ) )
-        return FALSE;
-      const P3PmsgData& oData = oItemHeader.r_data();
-      if ( oData.DataType() < VBLockData_BLOB08    ||
-           oData.DataType() > VBLockData_BLOB32var    )
-        return FALSE;
-      int    iaWidths[MAX_COLS+1];
-      size_t nBytes = oData.c_vBlobCopy ( iaWidths, sizeof(iaWidths) );
-      if ( nBytes < sizeof(iaWidths[0]) || nBytes % sizeof(iaWidths[0]) )
-        return FALSE;
-      int nStored = (int)(nBytes / sizeof(iaWidths[0])) - 1;
-      int nCols   = iaWidths[0];
-      if ( nCols < 0 || nCols > nStored )
-        return FALSE;
-      for ( int i = 0; i < nCols; i++ )
-        if ( iaWidths[i+1] < 0 || iaWidths[i+1] > MAX_COLWIDTH )
-          return FALSE;
-
-      // Apply
-      int nHave = oCListCtrl.GetHeaderCtrl()->GetItemCount();
-      for ( int i = 0; i < nCols && i < nHave; i++ )
-        oCListCtrl.SetColumnWidth ( i, iaWidths[i+1] );
-      return TRUE;
-    } catch ( ... ) {}
-
-    // Tidy up, and
-    return FALSE;
+    CHeaderCtrl *pHeader = oCListCtrl.GetHeaderCtrl ( );
+    if ( !pHeader || !CHeaderCtrl_Deserialise ( *pHeader, oItemHeader ) )
+      return FALSE;
+    // NOTES: A header tells its list about widths, but not about a new order
+    oCListCtrl.Invalidate ( );
+    return TRUE;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

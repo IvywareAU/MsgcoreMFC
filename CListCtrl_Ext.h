@@ -20,6 +20,7 @@
 #pragma   once
 #include "MsgcoreMFC.h"
 #include "P2Pmsg.h"
+#include "CHeaderCtrl_Ext.h"       // the CHeaderCtrl_ helpers were declared here
 
 //
 //  CListCtrl operational helpers
@@ -50,15 +51,6 @@ MsgcoreMFC_EXT DWORD
 CListCtrl_GridLines ( CListCtrl& oCListCtrl, BOOL bEoD );
 
 //
-//  CHeaderCtrl operational helpers
-MsgcoreMFC_EXT BOOL
-CHeaderCtrl_GetItemText ( CHeaderCtrl *pHeader, CString& strItemText );
-MsgcoreMFC_EXT int
-CHeaderCtrl_FindItemLPARAM( CHeaderCtrl *pHeader, LPARAM lParam );
-MsgcoreMFC_EXT int
-CHeaderCtrl_SetItemLPARAM( CHeaderCtrl *pHeader, int nColm, LPARAM lParam );
-
-//
 //  P2Pmsg - CListCtrl operational helpers
 //  NOTES: Static function set for injecting P2Pmsg data sets into
 //         CListCtrl objects
@@ -70,14 +62,10 @@ CListCtrl_InsertRow ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemColumns );
 //
 //  P2Pmsg - CListCtrl serialisation helpers
 //  NOTES: Static function for serialising and deserialising header sizeng etc
-//       : Body layout: the item's data is a BLOB of ints, [0] the column
-//         count n (at most 512) and [1..n] the column widths in pixels.
-//         Attribute v is the layout version (CListCtrl_HeaderLayoutVersion);
-//         absent reads as 1, newer is rejected.
-//       : CListCtrl_DeserialiseHeader validates the whole blob (count against
-//         stored size, widths 0..32767) before applying anything, and
-//         returns FALSE leaving the control unchanged when it does not
-//         validate.  Columns beyond the control's own count are ignored.
+//       : CHeaderCtrl_Serialise and _Deserialise on the list's own header:
+//         widths, display order and sort arrows.  The body layout and its
+//         rules are in CHeaderCtrl_Ext.h.  Both return FALSE for a list that
+//         has no header
 MsgcoreMFC_EXT BOOL
 CListCtrl_SerialiseHeader   ( CListCtrl& oCListCtrl, P3PmsgItem& oItemHeader );
 MsgcoreMFC_EXT BOOL
@@ -120,7 +108,7 @@ CListCtrl_DeserialiseHeader ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemHead
 //         writes to the body.  It returns the number of rows applied, or -1
 //         when the body is rejected, in which case the control is unchanged.
 //         CListCtrl_Serialise returns the number of rows written, or -1.
-constexpr int CListCtrl_HeaderLayoutVersion   = 1;
+constexpr int CListCtrl_HeaderLayoutVersion   = CHeaderCtrl_LayoutVersion;
 constexpr int CListCtrl_LayoutVersion         = 1;
 constexpr int CListCtrl_DeserialiseMaxColumns = 512;
 constexpr int CListCtrl_DeserialiseMaxRows    = 65535;

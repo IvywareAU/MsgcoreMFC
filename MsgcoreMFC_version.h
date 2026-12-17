@@ -50,8 +50,10 @@
 //  Serialise/_Deserialise, CTreeCtrl_Serialise/_Deserialise and CTabCtrl_
 //  Serialise/_Deserialise, the CSliderCtrl, CSpinButtonCtrl, CScrollBar,
 //  CDateTimeCtrl, CMonthCalCtrl, CRichEditCtrl, CComboBoxEx, CHotKeyCtrl
-//  and CIPAddressCtrl pairs (FixMe.md phases 1 and 2), and CPictureBox moved to CStatic_Ext with its exported
-//  names unchanged.  Pairs added after 4.0.0.0 is tagged take a minor bump each
+//  and CIPAddressCtrl pairs (FixMe.md phases 1 and 2), the CHeaderCtrl,
+//  CStatusBarCtrl and CToolBarCtrl layout pairs (phase 3), and CPictureBox
+//  moved to CStatic_Ext and the CHeaderCtrl_ helpers to CHeaderCtrl_Ext with
+//  their exported names unchanged.  Pairs added after 4.0.0.0 is tagged take a minor bump each
 //  (4.1, 4.2, ...).
 //
 //  3.0.0.0 matched the PRODUCTVERSION this library had already been

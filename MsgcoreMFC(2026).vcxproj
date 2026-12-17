@@ -316,6 +316,9 @@
     <ClCompile Include="CButton_Ext.cpp" />
     <ClCompile Include="CHotKeyCtrl_Ext.cpp" />
     <ClCompile Include="CIPAddressCtrl_Ext.cpp" />
+    <ClCompile Include="CHeaderCtrl_Ext.cpp" />
+    <ClCompile Include="CStatusBarCtrl_Ext.cpp" />
+    <ClCompile Include="CToolBarCtrl_Ext.cpp" />
     <ClCompile Include="CListBox_Ext.cpp" />
     <ClCompile Include="CProgressCtrl_Ext.cpp" />
     <ClCompile Include="CDateCtrl_Ext.cpp" />
@@ -366,6 +369,9 @@
     <ClInclude Include="CButton_Ext.h" />
     <ClInclude Include="CHotKeyCtrl_Ext.h" />
     <ClInclude Include="CIPAddressCtrl_Ext.h" />
+    <ClInclude Include="CHeaderCtrl_Ext.h" />
+    <ClInclude Include="CStatusBarCtrl_Ext.h" />
+    <ClInclude Include="CToolBarCtrl_Ext.h" />
     <ClInclude Include="CListBox_Ext.h" />
     <ClInclude Include="CProgressCtrl_Ext.h" />
     <ClInclude Include="CDateCtrl_Ext.h" />

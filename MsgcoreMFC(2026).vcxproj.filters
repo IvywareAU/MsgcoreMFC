@@ -90,6 +90,15 @@
     <ClCompile Include="CIPAddressCtrl_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CHeaderCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CStatusBarCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CToolBarCtrl_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CListBox_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -221,6 +230,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CIPAddressCtrl_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CHeaderCtrl_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CStatusBarCtrl_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CToolBarCtrl_Ext.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CListBox_Ext.h">
