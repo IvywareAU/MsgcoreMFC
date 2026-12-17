@@ -39,6 +39,7 @@
 #include <afx.h>
 #include <afxwin.h>
 #include <afxcmn.h>
+#include <afxext.h>            // CReBar
 
 #include <string>
 #include <vector>
@@ -62,6 +63,7 @@
 #include "../CHeaderCtrl_Ext.h"
 #include "../CStatusBarCtrl_Ext.h"
 #include "../CToolBarCtrl_Ext.h"
+#include "../CReBarCtrl_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -3647,7 +3649,7 @@ static void EntryPair_Cases()
 }
 
 // ---------------------------------------------------------------------------
-// Layouts: CHeaderCtrl, CStatusBarCtrl, CToolBarCtrl
+// Layouts: CHeaderCtrl, CStatusBarCtrl, CToolBarCtrl, CReBarCtrl
 // ---------------------------------------------------------------------------
 
 // Every column as "width/position/arrow"
@@ -4182,6 +4184,253 @@ static void ToolLayout_Cases()
     }
 }
 
+// Every band as "child:state:cx", then where it stands and whether its child is
+// shown; the place of a hidden band means nothing
+static std::vector<CString> BandSnapshot ( CReBarCtrl& o )
+{
+    std::vector<CString> v;
+    for ( UINT i = 0; i < o.GetBandCount(); i++ )
+    {
+      REBARBANDINFO b = { };
+      b.cbSize = REBARBANDINFO_V6_SIZE;
+      b.fMask  = RBBIM_STYLE | RBBIM_SIZE | RBBIM_CHILD;
+      o.GetBandInfo ( i, &b );
+      CRect oRect ( 0, 0, 0, 0 );
+      if ( !( b.fStyle & RBBS_HIDDEN ) )
+        o.GetRect ( i, &oRect );
+      CString str;
+      str.Format ( _T("%d:%d:%d @%d,%d-%d %s"), ::GetDlgCtrlID ( b.hwndChild ), b.fStyle & ( RBBS_BREAK | RBBS_HIDDEN )
+                 , (int)b.cx, oRect.top, oRect.left, oRect.right
+                 , ( ::GetWindowLong ( b.hwndChild, GWL_STYLE ) & WS_VISIBLE ) ? _T("shown") : _T("hidden") );
+      v.push_back ( str );
+    }
+    return v;
+}
+
+// The first part of each, to compare with what a test expects
+static std::vector<CString> Bands ( CReBarCtrl& o )
+{
+    std::vector<CString> v = BandSnapshot ( o );
+    for ( CString& str : v )
+      str = str.Left ( str.Find ( _T(" @") ) );
+    return v;
+}
+
+// Bands 1 to nBands, their children 101 and up.  wID is 0 without bIDs, as
+// CReBar::AddBar leaves it
+static bool MakeBands ( CReBarCtrl& o, ControlHost& oHost, UINT nID, int nBands, bool bIDs = false, int nWidth = 400 )
+{
+    if ( !o.Create ( WS_CHILD | RBS_VARHEIGHT | RBS_BANDBORDERS | CCS_NODIVIDER | CCS_NOPARENTALIGN
+                   , CRect(0, 0, nWidth, 30), oHost.Parent(), nID ) )
+      return false;
+    for ( int i = 0; i < nBands; i++ )
+    {
+      HWND hChild = ::CreateWindow ( _T("STATIC"), _T("x"), WS_CHILD | WS_VISIBLE, 0, 0, 50, 20, o.m_hWnd
+                                   , (HMENU)(INT_PTR)( 101 + i ), AfxGetInstanceHandle(), nullptr );
+      REBARBANDINFO b = { };
+      b.cbSize     = REBARBANDINFO_V6_SIZE;
+      b.fMask      = RBBIM_STYLE | RBBIM_SIZE | RBBIM_CHILD | RBBIM_CHILDSIZE | ( bIDs ? RBBIM_ID : 0 );
+      b.fStyle     = RBBS_GRIPPERALWAYS;
+      b.cx         = 80;
+      b.hwndChild  = hChild;
+      b.cxMinChild = 30;
+      b.cyMinChild = 20;
+      b.wID        = 1 + i;
+      if ( !hChild || !o.InsertBand ( (UINT)-1, &b ) )
+        return false;
+    }
+    return true;
+}
+
+static void SetBandInfo ( CReBarCtrl& o, UINT nBand, bool bBreak, int cx )
+{
+    REBARBANDINFO b = { };
+    b.cbSize = REBARBANDINFO_V6_SIZE;
+    b.fMask  = RBBIM_STYLE;
+    o.GetBandInfo ( nBand, &b );
+    b.fMask |= RBBIM_SIZE;
+    b.fStyle = ( b.fStyle & ~RBBS_BREAK ) | ( bBreak ? RBBS_BREAK : 0 );
+    b.cx     = (UINT)cx;
+    o.SetBandInfo ( nBand, &b );
+}
+
+static void AddBand ( P3PmsgItem& oBody, const P3PmsgData& oID, int nWidth, int nState = 0 )
+{
+    P3PmsgItem oItem ( L"Band", oID );
+    if ( nWidth != INT_MIN )
+      SetAttrInt ( oItem, L"cx", nWidth );
+    SetAttrInt ( oItem, L"state", nState );
+    oBody.r_Desc() += oItem;
+}
+
+// Refuses to move a band, and counts
+class StubbornReBar : public CReBarCtrl
+{
+public:
+    int m_nRefuseMove = 0;          // the nth move from now
+protected:
+    LRESULT WindowProc ( UINT uMsg, WPARAM wParam, LPARAM lParam ) override
+    {
+        if ( uMsg == RB_MOVEBAND && m_nRefuseMove > 0 && --m_nRefuseMove == 0 )
+          return 0;
+        return CReBarCtrl::WindowProc ( uMsg, wParam, lParam );
+    }
+};
+
+static void BandLayout_Cases()
+{
+    TF_CASE("CReBarCtrl pair: round trip, idempotence, replace, input untouched")
+    {
+        for ( bool bIDs : { false, true } )
+        {
+          ControlHost oHost;
+          CReBarCtrl  oFrom, oTo;
+          TF_CHECK(MakeBands(oFrom, oHost, 1931, 5, bIDs) && MakeBands(oTo, oHost, 1932, 5, bIDs));
+          // As a user would: 105 first and wider, 102 on a line of its own, 103 off
+          TF_CHECK(oFrom.MoveBand ( 4, 0 ));
+          SetBandInfo ( oFrom, 0, false, 150 );
+          SetBandInfo ( oFrom, 2, true,  120 );
+          TF_CHECK(oFrom.ShowBand ( 3, FALSE ));
+          SetBandInfo ( oTo, 1, true, 200 );                       // must go
+          oTo.ShowBand ( 4, FALSE );
+          P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+          TF_CHECK_EQ(CReBarCtrl_Serialise(oFrom, oBody), 5);
+          const std::string strBefore = BodyImage ( oBody );
+          TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oBody), 5);
+          TF_CHECK(Bands(oTo) == (std::vector<CString>{ _T("105:0:150"), _T("101:0:80"), _T("102:1:120")
+                                                      , _T("103:8:80"), _T("104:0:80") }));
+          TF_CHECK(BandSnapshot(oTo) == BandSnapshot(oFrom));      // places and children too
+          TF_CHECK_EQ(oTo.GetRowCount(),  (UINT)2);
+          TF_CHECK_EQ(oTo.GetBarHeight(), oFrom.GetBarHeight());
+          CRect oFromRect, oToRect;
+          oFrom.GetWindowRect ( oFromRect );
+          oTo.GetWindowRect   ( oToRect );
+          TF_CHECK_EQ(oToRect.Height(), oFromRect.Height());       // it has grown to two lines
+          TF_CHECK(!( oTo.GetStyle() & WS_VISIBLE ));              // and was not shown by it
+          TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oBody), 5);
+          TF_CHECK(BandSnapshot(oTo) == BandSnapshot(oFrom));
+          TF_CHECK_EQ(BodyImage(oBody), strBefore);
+          TF_CHECK_EQ(CReBarCtrl_Serialise(oTo, oBody), 5);
+          TF_CHECK_EQ(BodyImage(oBody), strBefore);
+          // Styles the body does not carry stay
+          REBARBANDINFO b = { };
+          b.cbSize = REBARBANDINFO_V6_SIZE;
+          b.fMask  = RBBIM_STYLE;
+          TF_CHECK(oTo.GetBandInfo ( 2, &b ) && ( b.fStyle & RBBS_GRIPPERALWAYS ));
+        }
+    }
+
+    TF_CASE("CReBarCtrl pair: a rebar of another width")
+    {
+        ControlHost oHost;
+        CReBarCtrl  oFrom, oTo;
+        TF_CHECK(MakeBands(oFrom, oHost, 1931, 3) && MakeBands(oTo, oHost, 1932, 3, false, 220));
+        SetBandInfo ( oFrom, 0, false, 190 );
+        SetBandInfo ( oFrom, 1, false, 130 );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CReBarCtrl_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oBody), 3);
+        P3PmsgItem oAgain ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CReBarCtrl_Serialise(oTo, oAgain), 3);
+        TF_CHECK_EQ(BodyImage(oAgain), BodyImage(oBody));          // nothing lost by the squeeze
+        oTo.MoveWindow ( 0, 0, 400, 30, FALSE );
+        TF_CHECK(BandSnapshot(oTo) == BandSnapshot(oFrom));
+    }
+
+    TF_CASE("CReBarCtrl pair: a band not named is hidden, and can come back")
+    {
+        ControlHost oHost;
+        CReBarCtrl  oTo;
+        TF_CHECK(MakeBands(oTo, oHost, 1932, 4));
+        const std::vector<CString> vAll = BandSnapshot ( oTo );
+        P3PmsgItem oAll ( L"Bar", P3PmsgData() );
+        TF_CHECK_EQ(CReBarCtrl_Serialise(oTo, oAll), 4);
+        P3PmsgItem oTwo ( L"Bar", P3PmsgData() );
+        AddBand ( oTwo, P3PmsgData((INT32)103), 90 );
+        AddBand ( oTwo, P3PmsgData((INT32)101), 70, RBBS_BREAK );
+        for ( int i = 0; i < 2; i++ )
+        {
+          TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oTwo), 2);
+          TF_CHECK(Bands(oTo) == (std::vector<CString>{ _T("103:0:90"), _T("101:1:70"), _T("102:8:80"), _T("104:8:80") }));
+        }
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oAll), 4);
+        TF_CHECK(BandSnapshot(oTo) == vAll);
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, P3PmsgItem ( L"Bar", P3PmsgData() )), 0);
+        TF_CHECK_EQ(oTo.GetBandCount(), (UINT)4);
+        TF_CHECK(Bands(oTo)[0] == _T("101:8:80") && Bands(oTo)[3] == _T("104:8:80"));
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oAll), 4);
+        TF_CHECK(BandSnapshot(oTo) == vAll);
+    }
+
+    TF_CASE("CReBarCtrl pair: inside a CReBar, whose bands all have ID 0")
+    {
+        ControlHost oHost;
+        CReBar      oReBar;
+        CStatic     oOne, oTwo, oTwin;
+        TF_CHECK(oReBar.Create ( oHost.Parent(), RBS_BANDBORDERS, WS_CHILD | CBRS_TOP, 1933 ));
+        TF_CHECK(oOne.Create ( _T("1"), WS_CHILD, CRect(0, 0, 60, 20), &oReBar, 201 ) &&
+                 oTwo.Create ( _T("2"), WS_CHILD, CRect(0, 0, 60, 20), &oReBar, 202 ) &&
+                 oTwin.Create( _T("3"), WS_CHILD, CRect(0, 0, 60, 20), &oReBar, 202 ));
+        TF_CHECK(oReBar.AddBar ( &oOne ) && oReBar.AddBar ( &oTwo ));
+        CReBarCtrl& oCtrl = oReBar.GetReBarCtrl ( );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        AddBand ( oBody, P3PmsgData((INT32)202), 70 );
+        AddBand ( oBody, P3PmsgData((INT32)201), 90, RBBS_BREAK );
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oCtrl, oBody), 2);
+        TF_CHECK(Bands(oCtrl) == (std::vector<CString>{ _T("202:0:70"), _T("201:1:90") }));
+        // Two that cannot be told apart: refused both ways, nothing touched
+        TF_CHECK(oReBar.AddBar ( &oTwin ));
+        const std::vector<CString> vKept = BandSnapshot ( oCtrl );
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CReBarCtrl_Serialise(oCtrl, oBody), -1);
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oCtrl, oBody), -1);
+        TF_CHECK(BandSnapshot(oCtrl) == vKept);
+    }
+
+    TF_CASE("CReBarCtrl pair: rejection, and a control that refuses")
+    {
+        ControlHost   oHost;
+        StubbornReBar oTo;
+        TF_CHECK(MakeBands(oTo, oHost, 1932, 4));
+        SetBandInfo ( oTo, 2, true, 110 );
+        oTo.ShowBand ( 1, FALSE );
+        const std::vector<CString> vKept = BandSnapshot ( oTo );
+        // Each body is otherwise good: a moved band, then the fault
+        auto Refused = [&]( const P3PmsgData& oID, int nWidth, int nState, int nVersion = 1 )
+        {
+            P3PmsgItem b ( L"Bar", P3PmsgData() );
+            AddBand ( b, P3PmsgData((INT32)104), 60 );
+            AddBand ( b, oID, nWidth, nState );
+            SetAttrInt ( b, L"v", nVersion );
+            TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, b), -1);
+            TF_CHECK(BandSnapshot(oTo) == vKept);
+        };
+        Refused ( P3PmsgData((INT32)199), 80, 0 );                   // no such band
+        Refused ( P3PmsgData((INT32)104), 80, 0 );                   // named twice
+        Refused ( P3PmsgData((INT32)101), -1, 0 );
+        Refused ( P3PmsgData((INT32)101), 32768, 0 );
+        Refused ( P3PmsgData((INT32)101), INT_MIN, 0 );              // no width
+        Refused ( P3PmsgData((INT32)101), 80, RBBS_FIXEDSIZE );
+        Refused ( P3PmsgData(L"101"),     80, 0 );
+        Refused ( P3PmsgData((INT32)101), 80, 0, 2 );                // newer layout
+        P3PmsgItem oMany ( L"Bar", P3PmsgData() );
+        for ( int i = 0; i < CReBarCtrl_SerialiseMax + 1; i++ )
+          AddBand ( oMany, P3PmsgData((INT32)i), 80 );
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oMany), -1);
+        TF_CHECK(BandSnapshot(oTo) == vKept);
+        // The second move is refused after the first band was changed: put back
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        AddBand ( oBody, P3PmsgData((INT32)104), 60, RBBS_BREAK );
+        AddBand ( oBody, P3PmsgData((INT32)103), 50 );
+        oTo.m_nRefuseMove = 2;
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oBody), -1);
+        TF_CHECK_EQ(oTo.m_nRefuseMove, 0);
+        TF_CHECK(BandSnapshot(oTo) == vKept);
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oBody), 2);          // and it was the control
+    }
+}
+
 // ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
@@ -4206,4 +4455,5 @@ void RunControlBridgeSuite()
     HeaderLayout_Cases();
     StatusLayout_Cases();
     ToolLayout_Cases();
+    BandLayout_Cases();
 }
