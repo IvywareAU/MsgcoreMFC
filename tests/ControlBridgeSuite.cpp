@@ -40,7 +40,9 @@
 #include <afxwin.h>
 #include <afxcmn.h>
 #include <afxext.h>            // CReBar
+#include <afxpriv.h>           // CDockBar, CMiniDockFrameWnd
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -64,6 +66,7 @@
 #include "../CStatusBarCtrl_Ext.h"
 #include "../CToolBarCtrl_Ext.h"
 #include "../CReBarCtrl_Ext.h"
+#include "../CFrameWnd_Ext.h"
 #include "../CControl_Body.h"       // internal readers, used to inspect bodies
 
 // ---------------------------------------------------------------------------
@@ -4432,6 +4435,474 @@ static void BandLayout_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// Bar state: CFrameWnd
+// ---------------------------------------------------------------------------
+
+// A floating window that is never seen: it is layered and given no content
+class UnseenMiniFrame : public CMiniDockFrameWnd
+{
+    DECLARE_DYNCREATE(UnseenMiniFrame)
+public:
+    static int s_nRefuse;               // the nth from now cannot be created
+    BOOL Create ( CWnd *pParent, DWORD dwBarStyle ) override
+    {
+        if ( s_nRefuse > 0 && --s_nRefuse == 0 )
+          return FALSE;
+        return CMiniDockFrameWnd::Create ( pParent, dwBarStyle );
+    }
+protected:
+    BOOL PreCreateWindow ( CREATESTRUCT& cs ) override
+    {
+        cs.dwExStyle |= WS_EX_LAYERED;
+        return CMiniDockFrameWnd::PreCreateWindow ( cs );
+    }
+};
+IMPLEMENT_DYNCREATE(UnseenMiniFrame, CMiniDockFrameWnd)
+int UnseenMiniFrame::s_nRefuse = 0;
+
+// A hidden frame with toolbars 301 to 303, a status bar and a rebar.  It
+// deletes itself, so a BarHost holds it
+class BarFrame : public CFrameWnd
+{
+public:
+    CToolBar   m_aTools[4];
+    CStatusBar m_oStatus;
+    CReBar     m_oReBar;
+
+    bool AddTool ( int i, UINT nID, DWORD dwDock, DWORD dwStyle = CBRS_TOP )
+    {
+        static const UINT aIDs[3] = { 11, 12, 13 };
+        CToolBar& o = m_aTools[i];
+        if ( !o.CreateEx ( this, TBSTYLE_FLAT, WS_CHILD | WS_VISIBLE | dwStyle, CRect(0, 0, 0, 0), nID ) ||
+             !o.SetButtons ( aIDs, 3 ) )
+          return false;
+        o.SetSizes ( CSize(23, 22), CSize(16, 15) );
+        if ( dwDock )
+          o.EnableDocking ( dwDock );
+        return true;
+    }
+    bool Make ( DWORD dwFrameDock = CBRS_ALIGN_ANY )
+    {
+        if ( !Create ( nullptr, _T("BarFrame"), WS_OVERLAPPEDWINDOW, CRect(100, 100, 700, 500) ) )
+          return false;
+        if ( !AddTool ( 0, 301, CBRS_ALIGN_ANY ) || !AddTool ( 1, 302, CBRS_ALIGN_ANY, CBRS_TOP | CBRS_SIZE_DYNAMIC ) ||
+             !AddTool ( 2, 303, CBRS_ALIGN_TOP | CBRS_ALIGN_BOTTOM | CBRS_FLOAT_MULTI ) ||
+             !m_oStatus.Create ( this ) || !m_oReBar.Create ( this ) )
+          return false;
+        if ( dwFrameDock )
+        {
+          EnableDocking ( dwFrameDock );
+          m_pFloatingFrameClass = RUNTIME_CLASS(UnseenMiniFrame);
+        }
+        return true;
+    }
+    void DockAll ( )
+    {
+        for ( int i = 0; i < 3; i++ )
+          DockControlBar ( &m_aTools[i], AFX_IDW_DOCKBAR_TOP );
+        RecalcLayout ( );
+    }
+};
+
+class BarHost
+{
+public:
+    BarFrame *m_p = new BarFrame;
+   ~BarHost ( )
+    {
+        if ( m_p->GetSafeHwnd() )
+          m_p->DestroyWindow ( );       // and deletes it
+        else
+          delete m_p;
+    }
+    BarFrame& operator * ( ) { return *m_p; }
+    BarFrame* operator-> ( ) { return  m_p; }
+};
+
+// Each bar as "id:shown site x,y w", and each site's bars; from MFC's own
+// objects, not through the pair
+static std::vector<CString> BarSnapshot ( BarFrame& o )
+{
+    std::vector<CString> v;
+    for ( POSITION pos = o.m_listControlBars.GetHeadPosition(); pos; )
+    {
+      CControlBar *pBar = (CControlBar*)o.m_listControlBars.GetNext ( pos );
+      CString str;
+      CRect   oRect;
+      if ( pBar->IsDockBar() )
+      {
+        CDockBar *pDock = (CDockBar*)pBar;
+        bool bRow = false, bAny = false;
+        CString strPlaces;
+        for ( int i = 0; i < pDock->m_arrBars.GetSize(); i++ )
+        {
+          const DWORD_PTR dw = (DWORD_PTR)pDock->m_arrBars[i];
+          if ( dw == 0 ) { bRow = bAny; continue; }
+          str.Format ( dw <= 0xffff ? _T("%s(%d)") : _T("%s%d "), bRow ? _T("/ ") : _T("")
+                     , dw <= 0xffff ? (int)dw : ((CControlBar*)dw)->GetDlgCtrlID() );
+          strPlaces += str;
+          bRow = false;
+          bAny = true;
+        }
+        if ( strPlaces.IsEmpty() )
+          continue;
+        str.Format ( _T("site %04X "), pDock->GetDlgCtrlID() );
+        str += strPlaces;
+        if ( pDock->m_bFloating )
+        {
+          CString strAt;
+          pDock->GetWindowRect ( oRect );
+          strAt.Format ( _T("@%d,%d %s %s"), oRect.left, oRect.top, ( pDock->m_dwStyle & CBRS_ORIENT_HORZ ) ? _T("lies") : _T("stands")
+                       , pDock->GetParentFrame()->IsWindowVisible() ? _T("shown") : _T("hidden") );
+          str += strAt;
+        }
+      }
+      else
+      {
+        pBar->GetWindowRect ( oRect );
+        if ( pBar->m_pDockBar )
+          pBar->m_pDockBar->ScreenToClient ( oRect );
+        else
+          o.ScreenToClient ( oRect );
+        str.Format ( _T("bar %d:%d in %04X at %d,%d %dx%d"), pBar->GetDlgCtrlID(), pBar->IsVisible() ? 1 : 0
+                   , pBar->m_pDockBar ? pBar->m_pDockBar->GetDlgCtrlID() : 0, oRect.left, oRect.top, oRect.Width(), oRect.Height() );
+        // NOTES: MFC sizes a hidden bar only when it is shown
+        if ( !pBar->IsVisible() )
+          str = str.Left ( str.ReverseFind ( _T(' ') ) );
+      }
+      v.push_back ( str );
+    }
+    std::sort ( v.begin(), v.end() );
+    return v;
+}
+
+static CString Joined ( const std::vector<CString>& v )
+{
+    CString str;
+    for ( const CString& s : v )
+      str += s + _T("\n");
+    return str;
+}
+
+static P3PmsgItem BarEntry ( int nID, int nVisible, bool bPlaced )
+{
+    P3PmsgItem oItem ( L"Bar", P3PmsgData((INT32)nID) );
+    SetAttrInt ( oItem, L"vis", nVisible );
+    if ( bPlaced )
+    {
+      SetAttrInt ( oItem, L"x", 0 );
+      SetAttrInt ( oItem, L"y", 0 );
+    }
+    return oItem;
+}
+
+// A site with bars; 0 is a new row, a negative one a place kept
+static P3PmsgItem SiteEntry ( int nSite, std::initializer_list<int> vBars )
+{
+    P3PmsgItem oItem ( nSite ? L"Dock" : L"Float", P3PmsgData((INT32)nSite) );
+    for ( int nBar : vBars )
+      oItem.r_Desc() += P3PmsgItem ( nBar == 0 ? L"Row" : nBar < 0 ? L"Was" : L"Bar", P3PmsgData((INT32)abs(nBar)) );
+    return oItem;
+}
+
+static void BarState_Cases()
+{
+    const CRect oScreen ( 0, 0, ::GetSystemMetrics ( SM_CXSCREEN ), ::GetSystemMetrics ( SM_CYSCREEN ) );
+
+    TF_CASE("bar state pair: round trip, idempotence, replace, input untouched")
+    {
+        BarHost oFrom, oTo;
+        TF_CHECK(oFrom->Make() && oTo->Make());
+        oFrom->DockAll ( );
+        oTo->DockAll   ( );
+        // 301 left, 302 floats, 303 hidden at the bottom, no status bar
+        oFrom->DockControlBar  ( &oFrom->m_aTools[0], AFX_IDW_DOCKBAR_LEFT );
+        oFrom->FloatControlBar ( &oFrom->m_aTools[1], CPoint(300, 250) );
+        oFrom->DockControlBar  ( &oFrom->m_aTools[2], AFX_IDW_DOCKBAR_BOTTOM );
+        oFrom->ShowControlBar  ( &oFrom->m_aTools[2], FALSE, FALSE );
+        oFrom->ShowControlBar  ( &oFrom->m_oStatus, FALSE, FALSE );
+        oFrom->RecalcLayout ( );
+        oTo->FloatControlBar ( &oTo->m_aTools[0], CPoint(200, 200) );      // must go
+        oTo->RecalcLayout ( );
+        P3PmsgItem oBody ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrom, oBody), 5);
+        const std::string strBefore = BodyImage ( oBody );
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oBody), 5);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(BarSnapshot(*oFrom)));
+        TF_CHECK(oTo->m_aTools[0].m_pDockBar == oTo->GetControlBar ( AFX_IDW_DOCKBAR_LEFT ));
+        TF_CHECK(oTo->m_aTools[1].IsFloating() && oTo->m_aTools[1].IsVisible());
+        TF_CHECK(!oTo->m_aTools[2].IsVisible() && !oTo->m_oStatus.IsVisible());
+        TF_CHECK(!oTo->IsWindowVisible());
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oBody), 5);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(BarSnapshot(*oFrom)));
+        TF_CHECK_EQ(BodyImage(oBody), strBefore);
+        P3PmsgItem oAgain ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oTo, oAgain), 5);
+        TF_CHECK_EQ(BodyImage(oAgain), strBefore);
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oTo, oAgain), 5);         // replaces, does not add
+        TF_CHECK_EQ(BodyImage(oAgain), strBefore);
+        // Nothing left over for idle time to change
+        oTo->DelayRecalcLayout ( );
+        PumpPending ( );
+        oTo->SendMessage ( WM_IDLEUPDATECMDUI );
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(BarSnapshot(*oFrom)));
+    }
+
+    TF_CASE("bar state pair: 60 layouts, each as a user would leave it")
+    {
+        srand ( 20261217 );
+        int nBad = 0;
+        for ( int n = 0; n < 60; n++ )
+        {
+          BarHost oFrom, oTo;
+          oFrom->Make ( );
+          oTo->Make   ( );
+          oFrom->DockAll ( );
+          if ( n % 2 )
+            oTo->DockAll ( );
+          for ( int k = 0; k < 8; k++ )
+          {
+            CToolBar& oBar = oFrom->m_aTools[rand() % 3];
+            switch ( rand() % 5 )
+            {
+              case 0:
+                oFrom->FloatControlBar ( &oBar, CPoint(120 + rand()%300, 120 + rand()%300)
+                                       , rand() % 2 ? CBRS_ALIGN_TOP : CBRS_ALIGN_LEFT );
+                break;
+              case 1: case 2:
+              {
+                const UINT nSide = &oBar == &oFrom->m_aTools[2] ? ( rand() % 2 ? AFX_IDW_DOCKBAR_TOP : AFX_IDW_DOCKBAR_BOTTOM )
+                                                                : AFX_IDW_DOCKBAR_TOP + rand() % 4;
+                CRect oAt ( CPoint(rand()%300, rand()%60), CSize(80, 28) );
+                oFrom->GetControlBar ( nSide )->ClientToScreen ( oAt );
+                oFrom->DockControlBar ( &oBar, nSide, oAt );
+                break;
+              }
+              case 3: oFrom->ShowControlBar ( &oBar, rand() % 2, FALSE ); break;
+              case 4: oBar.m_pDockContext->ToggleDocking ( );             break;
+            }
+            oFrom->RecalcLayout ( );
+          }
+          P3PmsgItem oBody ( L"Bars", P3PmsgData() ), oAgain ( L"Bars", P3PmsgData() );
+          const bool bOK = CFrameWnd_SerialiseBarState   ( *oFrom, oBody ) == 5 &&
+                           CFrameWnd_DeserialiseBarState ( *oTo,   oBody ) == 5 &&
+                           CFrameWnd_SerialiseBarState   ( *oTo,  oAgain ) == 5 &&
+                           BodyImage ( oBody ) == BodyImage ( oAgain )          &&
+                           Joined ( BarSnapshot ( *oFrom ) ) == Joined ( BarSnapshot ( *oTo ) );
+          if ( !bOK && nBad++ < 3 )
+            _tprintf ( _T("layout %d\nfrom\n%sto\n%s"), n, (LPCTSTR)Joined ( BarSnapshot ( *oFrom ) ), (LPCTSTR)Joined ( BarSnapshot ( *oTo ) ) );
+        }
+        TF_CHECK_EQ(nBad, 0);
+    }
+
+    TF_CASE("bar state pair: rows, places kept, and bars not named")
+    {
+        BarHost oTo;
+        TF_CHECK(oTo->Make());
+        oTo->DockAll ( );
+        const std::vector<CString> vAll = BarSnapshot ( *oTo );
+        P3PmsgItem oAll ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oTo, oAll), 5);
+        P3PmsgItem oTwo ( L"Bars", P3PmsgData() );
+        oTwo.r_Desc() += SiteEntry ( AFX_IDW_DOCKBAR_TOP, { 0, 302, 0, 0, 301, -303, 0 } );
+        oTwo.r_Desc() += BarEntry ( 301, 1, true );
+        oTwo.r_Desc() += BarEntry ( 302, 1, true );
+        for ( int i = 0; i < 2; i++ )
+        {
+          TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oTwo), 2);
+          CRect oOne, oTwoRect;
+          oTo->m_aTools[0].GetWindowRect ( oOne );
+          oTo->m_aTools[1].GetWindowRect ( oTwoRect );
+          TF_CHECK(oOne.top >= oTwoRect.bottom - 2);                       // a row of its own
+          // Those not named are left alone: shown, on their side, after the others
+          CRect oThree;
+          oTo->m_aTools[2].GetWindowRect ( oThree );
+          TF_CHECK(oTo->m_aTools[2].IsVisible() && oTo->m_oStatus.IsVisible() && oTo->m_oReBar.IsVisible());
+          TF_CHECK(oTo->m_aTools[2].m_pDockBar == oTo->GetControlBar ( AFX_IDW_DOCKBAR_TOP ));
+          TF_CHECK(oThree.top >= oOne.bottom - 2);
+          // and the place kept for 303, which is docked here, is not taken
+          TF_CHECK(Joined(BarSnapshot(*oTo)).Find ( _T("(303)") ) < 0);
+          P3PmsgItem oOwn ( L"Bars", P3PmsgData() );
+          const std::vector<CString> vOwn = BarSnapshot ( *oTo );
+          TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oTo, oOwn), 5);
+          TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oOwn), 5);
+          TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(vOwn));
+        }
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oAll), 5);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(vAll));
+        // A place kept here but not in the body goes
+        oTo->DockControlBar  ( &oTo->m_aTools[0], AFX_IDW_DOCKBAR_LEFT );
+        oTo->FloatControlBar ( &oTo->m_aTools[0], CPoint(300, 250) );
+        // but not that of a bar not named, which floats on, or is still hidden
+        oTo->FloatControlBar ( &oTo->m_aTools[1], CPoint(350, 300) );
+        oTo->ShowControlBar  ( &oTo->m_aTools[2], FALSE, FALSE );
+        oTo->RecalcLayout ( );
+        TF_CHECK(Joined(BarSnapshot(*oTo)).Find ( _T("(301)") ) >= 0);
+        TF_CHECK(Joined(BarSnapshot(*oTo)).Find ( _T("(302)") ) >= 0);
+        P3PmsgItem oBottom ( L"Bars", P3PmsgData() );
+        oBottom.r_Desc() += SiteEntry ( AFX_IDW_DOCKBAR_BOTTOM, { 301 } );
+        oBottom.r_Desc() += BarEntry ( 301, 1, true );
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oBottom), 1);
+        TF_CHECK(Joined(BarSnapshot(*oTo)).Find ( _T("(301)") ) < 0);
+        TF_CHECK(Joined(BarSnapshot(*oTo)).Find ( _T("(302)") ) >= 0);
+        TF_CHECK(oTo->m_aTools[1].IsFloating() && oTo->m_aTools[1].IsVisible() && !oTo->m_aTools[2].IsVisible());
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oAll), 5);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(vAll));
+        // An empty body changes nothing
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, P3PmsgItem ( L"Bars", P3PmsgData() )), 0);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(vAll));
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oAll), 5);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == Joined(vAll));
+    }
+
+    TF_CASE("bar state pair: another screen, and a window off every screen")
+    {
+        BarHost oTo;
+        TF_CHECK(oTo->Make());
+        oTo->DockAll ( );
+        auto FloatAt = [&]( int nX, int nY, int nCX, int nCY )
+        {
+            P3PmsgItem oBody ( L"Bars", P3PmsgData() );
+            P3PmsgItem oSite = SiteEntry ( 0, { 301 } );
+            SetAttrInt ( oSite, L"x", nX );
+            SetAttrInt ( oSite, L"y", nY );
+            oBody.r_Desc() += oSite;
+            oBody.r_Desc() += BarEntry ( 301, 1, true );
+            if ( nCX )
+            {
+              SetAttrInt ( oBody, L"cx", nCX );
+              SetAttrInt ( oBody, L"cy", nCY );
+            }
+            TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oBody), 1);
+            TF_CHECK(oTo->m_aTools[0].IsFloating());
+            CRect oRect;
+            oTo->m_aTools[0].m_pDockBar->GetWindowRect ( oRect );
+            return oRect.TopLeft ( );
+        };
+        TF_CHECK(FloatAt ( 200, 150, 0, 0 ) == CPoint(200, 150));
+        TF_CHECK(FloatAt ( 200, 150, 2*oScreen.Width(), 2*oScreen.Height() ) == CPoint(100, 75));
+        const std::vector<CPoint> vOff { CPoint(-32767, 100), CPoint(32767, 32767), CPoint(100, -32767) };
+        for ( const CPoint& oOff : vOff )
+        {
+          const CPoint oAt = FloatAt ( oOff.x, oOff.y, 0, 0 );
+          TF_CHECK(::MonitorFromPoint ( oAt, MONITOR_DEFAULTTONULL ) != nullptr);
+        }
+    }
+
+    TF_CASE("bar state pair: rejection")
+    {
+        BarHost oTo;
+        TF_CHECK(oTo->Make());
+        oTo->DockAll ( );
+        oTo->FloatControlBar ( &oTo->m_aTools[1], CPoint(300, 250) );
+        oTo->RecalcLayout ( );
+        const CString strKept = Joined ( BarSnapshot ( *oTo ) );
+        // Otherwise good: 301 on the left, then the fault
+        auto Refused = [&]( const std::vector<P3PmsgItem>& vItems, LPCWSTR lpszAttr = nullptr, int nValue = 0 )
+        {
+            P3PmsgItem b ( L"Bars", P3PmsgData() );
+            b.r_Desc() += SiteEntry ( AFX_IDW_DOCKBAR_LEFT, { 301 } );
+            b.r_Desc() += BarEntry ( 301, 1, true );
+            for ( const P3PmsgItem& oItem : vItems )
+              b.r_Desc() += oItem;
+            if ( lpszAttr )
+              SetAttrInt ( b, lpszAttr, nValue );
+            TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, b), -1);
+            TF_CHECK(Joined(BarSnapshot(*oTo)) == strKept);
+        };
+        auto With = []( P3PmsgItem oItem, LPCWSTR lpszAttr, int nValue )
+        {
+            SetAttrInt ( oItem, lpszAttr, nValue );
+            return oItem;
+        };
+        const P3PmsgItem o302 = BarEntry ( 302, 1, true );
+        Refused ( { BarEntry ( 399, 1, false ) } );                                      // no such bar
+        Refused ( { BarEntry ( 301, 1, true ) } );                                       // named twice
+        Refused ( { BarEntry ( AFX_IDW_DOCKBAR_TOP, 1, false ) } );                      // a side is not a bar
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_LEFT, { } ) } );                         // a side twice
+        Refused ( { SiteEntry ( 301, { } ) } );                                          // a bar is not a side
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_FLOAT, { 302 } ), o302 } );
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_TOP, { 301 } ) } );                      // in two places
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_TOP, { 302 } ) } );                      // placed, not described
+        Refused ( { o302 } );                                                            // and the other way
+        Refused ( { BarEntry ( 302, 1, false ) } );                                      // floats now, nowhere then
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_TOP, { 302, -302 } ), o302 } );
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_TOP, { -399 } ) } );
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_RIGHT, { 303 } ), BarEntry ( 303, 1, true ) } );  // not enabled there
+        Refused ( { SiteEntry ( AFX_IDW_DOCKBAR_TOP, { AFX_IDW_STATUS_BAR } )
+                  , BarEntry ( AFX_IDW_STATUS_BAR, 1, true ) } );                        // cannot dock
+        Refused ( { SiteEntry ( 0, { } ) } );                                            // an empty window
+        Refused ( { SiteEntry ( 0, { -302 } ) } );
+        Refused ( { P3PmsgItem ( L"Other", P3PmsgData((INT32)0) ) } );
+        Refused ( { P3PmsgItem ( L"Bar", P3PmsgData(L"303") ) } );
+        for ( LPCWSTR lpsz : { L"x", L"mru", L"dl", L"fy" } )
+        {
+          Refused ( { SiteEntry ( 0, { 302 } ), With ( With ( o302, L"fx", 5 ), lpsz, 40000 ) } );
+        }
+        Refused ( { SiteEntry ( 0, { 302 } ), With ( o302, L"vis", 2 ) } );
+        Refused ( { SiteEntry ( 0, { 302 } ), With ( o302, L"dock", 303 ) } );           // would be used as a side
+        Refused ( { SiteEntry ( 0, { 302 } ), With ( o302, L"fstyle", CBRS_FLOATING ) } );
+        Refused ( { SiteEntry ( 0, { 302 } ), With ( o302, L"fx", 5 ) } );               // half a point
+        Refused ( { SiteEntry ( 0, { 302 } ), With ( o302, L"dl", 5 ) } );               // inside out
+        Refused ( { With ( SiteEntry ( 0, { 302 } ), L"x", 40000 ), o302 } );
+        Refused ( { }, L"v", 2 );                                                        // newer layout
+        Refused ( { }, L"cx", 1000 );
+        Refused ( { }, L"cx", 0 );
+        std::vector<P3PmsgItem> vMany ( 2*CFrameWnd_BarStateMax + 4, BarEntry ( 303, 1, false ) );
+        Refused ( vMany );
+    }
+
+    TF_CASE("bar state pair: a window that cannot be created, and frames it is not for")
+    {
+        BarHost oTo;
+        TF_CHECK(oTo->Make());
+        oTo->DockAll ( );
+        oTo->FloatControlBar ( &oTo->m_aTools[1], CPoint(300, 250) );
+        oTo->RecalcLayout ( );
+        const CString strKept = Joined ( BarSnapshot ( *oTo ) );
+        P3PmsgItem oBody ( L"Bars", P3PmsgData() );
+        oBody.r_Desc() += SiteEntry ( 0, { 301 } );
+        oBody.r_Desc() += SiteEntry ( 0, { 302 } );
+        oBody.r_Desc() += BarEntry ( 301, 1, true );
+        oBody.r_Desc() += BarEntry ( 302, 1, true );
+        UnseenMiniFrame::s_nRefuse = 2;
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oBody), -1);
+        TF_CHECK_EQ(UnseenMiniFrame::s_nRefuse, 0);
+        TF_CHECK(Joined(BarSnapshot(*oTo)) == strKept);
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, oBody), 2);
+
+        // Never enabled for docking: what is shown is still kept
+        BarHost oPlain;
+        TF_CHECK(oPlain->Make(0));
+        oPlain->ShowControlBar ( &oPlain->m_oStatus, FALSE, FALSE );
+        P3PmsgItem oShown ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oPlain, oShown), 5);
+        oPlain->ShowControlBar ( &oPlain->m_oStatus, TRUE, FALSE );
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oPlain, oShown), 5);
+        TF_CHECK(!oPlain->m_oStatus.IsVisible() && oPlain->m_aTools[0].IsVisible());
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oPlain, oBody), -1);
+
+        // Docks at the bottom only, so a floating bar has no side of its own
+        BarHost oBottom;
+        TF_CHECK(oBottom->Make(CBRS_ALIGN_BOTTOM));
+        oBottom->FloatControlBar ( &oBottom->m_aTools[0], CPoint(300, 250) );
+        oBottom->RecalcLayout ( );
+        P3PmsgItem oOwn ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oBottom, oOwn), 5);
+        const CString strOwn = Joined ( BarSnapshot ( *oBottom ) );
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oBottom, oOwn), 5);
+        TF_CHECK(Joined(BarSnapshot(*oBottom)) == strOwn);
+
+        // Two bars alike
+        TF_CHECK(oBottom->AddTool ( 3, 303, 0 ));
+        const std::string strBefore = BodyImage ( oOwn );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oBottom, oOwn), -1);
+        TF_CHECK_EQ(BodyImage(oOwn), strBefore);
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oBottom, oOwn), -1);
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -4456,4 +4927,5 @@ void RunControlBridgeSuite()
     StatusLayout_Cases();
     ToolLayout_Cases();
     BandLayout_Cases();
+    BarState_Cases();
 }

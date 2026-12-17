@@ -10,8 +10,8 @@ Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) and item 9 (`CDateTimeCt
 `CMonthCalCtrl`), item 10 (`CRichEditCtrl`), item 11 (`CComboBoxEx`) and item 12 (`CHotKeyCtrl`,
 `CIPAddressCtrl`, `CNetAddressCtrl`) are done (2026-12-17), pairs and adapters. **Phase 2 is
 complete.** Phase 3 started: the `CHeaderCtrl`, `CStatusBarCtrl`, `CToolBarCtrl` and `CReBarCtrl`
-layouts are done (2026-12-17), with an adapter for the status bar. The shared bar-state pair is
-next.
+layouts are done (2026-12-17), with an adapter for the status bar, and so is the shared bar-state
+pair. **Phase 3 is complete.**
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
@@ -174,7 +174,7 @@ by a hub, so they come after the adapters.
 | `CStatusBarCtrl` | **Done 2026-12-17.** One item per part in `CStatusBarCtrl_Ext.h`: text, right edge, `@style`. At most 255 parts, because Windows uses part 255 for the simple text. A bar in simple mode answers every part with that text, so the pair leaves simple mode while it works. An owner-drawn part is refused both ways. Not for a `CStatusBar`, whose panes MFC keeps itself. UiBinding adapter: `UiAdapter_StatusBar`. |
 | `CToolBarCtrl` | **Done 2026-12-17.** One item per button in `CToolBarCtrl_Ext.h`: command ID, `@state`, `@sep` for a separator's width. Replaces `TB_SAVERESTORE`, which writes to the registry. Buttons are moved, never created or deleted, so pictures, texts and data stay. A body naming a button the toolbar does not have is rejected; a button the body does not name is hidden, so a later body can bring it back. |
 | `CReBarCtrl` | **Done 2026-12-17.** One item per band in `CReBarCtrl_Ext.h`: ID, `@cx`, `@state` (line break, hidden). `@cx` is the width asked for, which the control keeps whatever it shows, so a layout suits a rebar of any width. `CReBar::AddBar` gives every band the ID 0, so a band without an ID goes by its child window's control ID; a rebar with two alike is refused both ways. As with the toolbar, an unknown band is rejected and one the body does not name is hidden. |
-| `CToolBar`, `CStatusBar`, `CReBar`, `CDialogBar` | One shared bar-state pair, writing to a `P3PmsgItem` instead of the registry keys `SaveBarState` / `LoadBarState` use. `CToolBar` here includes `CDlgToolBar`. |
+| `CToolBar`, `CStatusBar`, `CReBar`, `CDialogBar` | **Done 2026-12-17.** One pair for the whole frame, `CFrameWnd_SerialiseBarState` / `_DeserialiseBarState` in `CFrameWnd_Ext.h`, instead of the registry keys `SaveBarState` / `LoadBarState` use. A bar's place is only its place among the others, so there is no pair per bar. `CToolBar` here includes `CDlgToolBar` in a frame; in a dialog a bar cannot dock, so there is nothing to keep. MFC gathers and applies the state (`GetDockState`, `SetDockState`), but checks nothing: the pair checks the body against the frame first. Every bar needs its own control ID. A bar the body does not name is left alone, as `LoadBarState` does, so that a bar new in a program is seen although the saved state is older. The inside of a bar is for the `CToolBarCtrl`, `CStatusBarCtrl` and `CReBarCtrl` pairs. `CDialogBar` is not in the suite, because it needs a dialog resource. |
 
 ## Phase 4 (extra step): MFC Feature Pack controls
 
