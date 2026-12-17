@@ -35,6 +35,7 @@
 
 #include <afx.h>
 #include <afxwin.h>
+#include <afxwinappex.h>
 
 #include <crtdbg.h>
 #include <cstdio>
@@ -42,8 +43,21 @@
 #include "TestFramework.h"
 
 // MFC requires exactly one CWinApp instance per executable. This TU is linked
-// into the runner exactly once, so the exe gets exactly one.
-CWinApp theApp;
+// into the runner exactly once, so the exe gets exactly one. A CWinAppEx, for
+// SettingsStoreSuite: it saves and loads the state of a Feature Pack program.
+// Its profile functions do nothing: a test must not write to the registry of
+// whoever runs it.
+class SuiteApp : public CWinAppEx
+{
+public:
+    UINT    GetProfileInt      ( LPCTSTR, LPCTSTR, int nDefault ) override { return (UINT)nDefault; }
+    BOOL    WriteProfileInt    ( LPCTSTR, LPCTSTR, int ) override { return TRUE; }
+    CString GetProfileString   ( LPCTSTR, LPCTSTR, LPCTSTR lpszDefault = nullptr ) override { return CString ( lpszDefault ); }
+    BOOL    WriteProfileString ( LPCTSTR, LPCTSTR, LPCTSTR ) override { return TRUE; }
+    BOOL    GetProfileBinary   ( LPCTSTR, LPCTSTR, LPBYTE* ppData, UINT* pBytes ) override { *ppData = nullptr; *pBytes = 0; return FALSE; }
+    BOOL    WriteProfileBinary ( LPCTSTR, LPCTSTR, LPBYTE, UINT ) override { return TRUE; }
+};
+SuiteApp theApp;
 
 // ---------------------------------------------------------------------------
 // Framework state

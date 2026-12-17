@@ -321,6 +321,7 @@
     <ClCompile Include="CToolBarCtrl_Ext.cpp" />
     <ClCompile Include="CReBarCtrl_Ext.cpp" />
     <ClCompile Include="CFrameWnd_Ext.cpp" />
+    <ClCompile Include="CP2PmsgSettingsStore.cpp" />
     <ClCompile Include="CListBox_Ext.cpp" />
     <ClCompile Include="CProgressCtrl_Ext.cpp" />
     <ClCompile Include="CDateCtrl_Ext.cpp" />
@@ -376,6 +377,7 @@
     <ClInclude Include="CToolBarCtrl_Ext.h" />
     <ClInclude Include="CReBarCtrl_Ext.h" />
     <ClInclude Include="CFrameWnd_Ext.h" />
+    <ClInclude Include="CP2PmsgSettingsStore.h" />
     <ClInclude Include="CListBox_Ext.h" />
     <ClInclude Include="CProgressCtrl_Ext.h" />
     <ClInclude Include="CDateCtrl_Ext.h" />

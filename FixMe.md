@@ -11,7 +11,8 @@ Item 8 (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`) and item 9 (`CDateTimeCt
 `CIPAddressCtrl`, `CNetAddressCtrl`) are done (2026-12-17), pairs and adapters. **Phase 2 is
 complete.** Phase 3 started: the `CHeaderCtrl`, `CStatusBarCtrl`, `CToolBarCtrl` and `CReBarCtrl`
 layouts are done (2026-12-17), with an adapter for the status bar, and so is the shared bar-state
-pair. **Phase 3 is complete.**
+pair. **Phase 3 is complete.** Phase 4 started: the settings store
+(4.0) is done (2026-12-17).
 Version 4.0.0.0 (see Release).
 
 ## Why the order changed
@@ -180,13 +181,21 @@ by a hub, so they come after the adapters.
 
 Start after phases 1–3. The rules, tests and checklist are the same.
 
-**4.0: move the Feature Pack's own saved state to the store.** `CWinAppEx` saves layout through
-`CSettingsStore` to the registry, and `CSettingsStoreSP::SetRuntimeClass` lets a program replace
-that class. Add `CP2PmsgSettingsStore : CSettingsStore`, backed by a `P3PmsgItem` subtree, plus a
-helper that installs it.
-- Verify every `CSettingsStore` virtual the framework calls is overridden before building on it.
+**4.0: move the Feature Pack's own saved state to the store. Done 2026-12-17.** `CWinAppEx` saves
+layout through `CSettingsStore` to the registry, and `CSettingsStoreSP::SetRuntimeClass` lets a
+program replace that class. `CP2PmsgSettingsStore.h` has the replacement, a function that installs
+it, and a `_Serialise` / `_Deserialise` pair for the settings as a whole.
+- MFC makes a store object for each use, so the settings are kept in the library, not in the object
+  or in a live `P3PmsgItem`. The pair moves them, so a received body is checked whole first.
+- Every `CSettingsStore` virtual is overridden, or ends in one that is (`int`, `CRect` and
+  `CObject` go through the `DWORD` and the binary one). MFC 14.52 reads and writes its state nowhere
+  else, except: `CDockState` (plain `CControlBar`s, for which there is the bar-state pair) and the
+  recent file list, through `CWinApp`'s profile functions, and the restart manager.
 - The swap affects the whole process and needs `CWinAppEx`, so the program installs it, never the
   DLL.
+- The binary values are MFC's own archives, which only MFC can read. A body is therefore for the
+  program's own storage, not for a peer that is not trusted.
+- Settings already in the registry are not taken over.
 - This is about saving state, not messaging, and doesn't depend on UiBinding.
 
 **Adapters**, in UiBinding order:

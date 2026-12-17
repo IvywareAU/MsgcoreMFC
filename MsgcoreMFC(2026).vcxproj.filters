@@ -105,6 +105,9 @@
     <ClCompile Include="CFrameWnd_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CP2PmsgSettingsStore.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CListBox_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -251,6 +254,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CFrameWnd_Ext.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CP2PmsgSettingsStore.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CListBox_Ext.h">

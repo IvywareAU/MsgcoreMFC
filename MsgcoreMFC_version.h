@@ -52,7 +52,7 @@
 //  CDateTimeCtrl, CMonthCalCtrl, CRichEditCtrl, CComboBoxEx, CHotKeyCtrl
 //  and CIPAddressCtrl pairs (FixMe.md phases 1 and 2), the CHeaderCtrl,
 //  CStatusBarCtrl, CToolBarCtrl and CReBarCtrl layout pairs and the CFrameWnd
-//  bar state pair (phase 3), and CPictureBox moved to CStatic_Ext and the CHeaderCtrl_ helpers to CHeaderCtrl_Ext with
+//  bar state pair (phase 3), CP2PmsgSettingsStore (phase 4), and CPictureBox moved to CStatic_Ext and the CHeaderCtrl_ helpers to CHeaderCtrl_Ext with
 //  their exported names unchanged.  Pairs added after 4.0.0.0 is tagged take a minor bump each
 //  (4.1, 4.2, ...).
 //

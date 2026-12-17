@@ -87,7 +87,11 @@ int main(int /*argc*/, char* /*argv*/[])
 
     printf("\n[Control bridge]\n");
     if (bWindows)
+    {
         RunControlBridgeSuite();
+        printf("\n[Settings store]\n");
+        RunSettingsStoreSuite();
+    }
     else
     {
         printf("  SKIPPED (AfxWinInit or InitCommonControlsEx failed)\n");

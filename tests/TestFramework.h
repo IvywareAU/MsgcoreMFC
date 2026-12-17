@@ -91,3 +91,4 @@ int  tf_runner_finish(int nSkipped);
 void RunMsgcoreMFCSuite();
 void RunP2PmsgBridgeSuite();
 void RunControlBridgeSuite();
+void RunSettingsStoreSuite();

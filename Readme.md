@@ -31,7 +31,7 @@ CListCtrl_DeserialiseHeader ( m_oListCtrl, mgr.r_Desc()[L"columns"] );
 ## Status
 
 All four configurations build clean — zero errors and **zero warnings** from this project at `/W4`,
-under one C++ standard. The unit suites run green: 143 cases, 1704 checks. Version identity is
+under one C++ standard. The unit suites run green: 149 cases, 1827 checks. Version identity is
 4.0.0.0 and comes from a single header.
 
 The window-bound surface — anything taking a live control — can now be tested: `ControlBridgeSuite`
@@ -93,6 +93,9 @@ MsgcoreMFC_EXT int  CReBarCtrl_Serialise      ( CReBarCtrl&, P3PmsgItem& );     
 MsgcoreMFC_EXT int  CReBarCtrl_Deserialise    ( CReBarCtrl&, const P3PmsgItem& );
 MsgcoreMFC_EXT int  CFrameWnd_SerialiseBarState   ( CFrameWnd&, P3PmsgItem& );   // where control bars dock or float
 MsgcoreMFC_EXT int  CFrameWnd_DeserialiseBarState ( CFrameWnd&, const P3PmsgItem& );
+MsgcoreMFC_EXT BOOL CP2PmsgSettingsStore_Install     ( BOOL bInstall = TRUE );   // CWinAppEx state, not in the registry
+MsgcoreMFC_EXT int  CP2PmsgSettingsStore_Serialise   ( P3PmsgItem& );
+MsgcoreMFC_EXT int  CP2PmsgSettingsStore_Deserialise ( const P3PmsgItem& );
 MsgcoreMFC_EXT BOOL LOGBRUSH2LOGBRUSHcrx      ( const P3PmsgItem&, LPCTSTR );
 MsgcoreMFC_EXT BOOL LOGPEN2LOGPENcrx          ( const P3PmsgItem&, LPCTSTR );
 MsgcoreMFC_EXT BOOL LOGFONTcrxLocalise        ( LPCWSTR, P3PmsgField& );
@@ -202,7 +205,7 @@ inside it. At run time a consumer of `MsgcoreMFC.dll` also needs `Msgcore.dll` b
 ```
 
 Builds and runs the unit suites against the `Debug|x64` DLL — **build the library first**, or the
-script will test the previous binary. 143 cases, 1704 checks, exit code 0 only when every check
+script will test the previous binary. 149 cases, 1827 checks, exit code 0 only when every check
 passed.
 
 | | |
@@ -210,6 +213,7 @@ passed.
 | `MsgcoreMFCSuite.cpp` | The headless helpers: `CString_Ext`, `CRect_Ext`, `COleTime_Ext`, `CStringParser`. Two long-standing quirks are pinned deliberately so a tidy-up has to be intentional. |
 | `P2PmsgBridgeSuite.cpp` | The serialisation bridge end to end against a real `P2PmsgMgr` heap, including a `Save`/`Load` round trip. It asserts on the bytes that come back out, not on the return value — which is how it caught `LOGBRUSH2LOGBRUSHcrx` comparing its guard against the source type and therefore never converting anything. |
 | `ControlBridgeSuite.cpp` | The window-bound surface, on real controls that are children of a hidden window. `main()` calls `AfxWinInit` for it. Its first cases prove the harness itself works on the machine running it, so read them first in a failing run. Then the five standard tests for each save/restore pair: `CComboBox`, `CListCtrl` (content), `CListCtrl` (header), `CEdit`, `CStatic`, `CProgressCtrl`, `CButton`, the radio group, `CListBox` (with `CCheckListBox`), `CTreeCtrl`, and `CTabCtrl`, then texts longer than a Msgcore name in every pair that has them, the range pairs (`CSliderCtrl`, `CSpinButtonCtrl`, `CScrollBar`), the date pairs (`CDateTimeCtrl`, `CMonthCalCtrl`), `CRichEditCtrl`, whose cases include hostile RTF, `CComboBoxEx`, `CHotKeyCtrl` and `CIPAddressCtrl`, and the layout pairs `CHeaderCtrl`, `CStatusBarCtrl`, `CToolBarCtrl` and `CReBarCtrl`, and the control bar state of a `CFrameWnd`, with 60 random layouts among its cases. The runner links with a common controls 6 manifest dependency (as an MFC application does), and a harness case checks it took effect. The `CEdit` cases also check that a password field is never serialised; the `CStatic` cases use the system's own icons and bitmaps, so the suite needs no resources. |
+| `SettingsStoreSuite.cpp` | `CP2PmsgSettingsStore`. The registry is the reference: 4000 random uses must answer as MFC's own store does. That one works in a hive file in the temp folder, never in the user's registry, and the runner's `CWinAppEx` has profile functions that do nothing. Also the body by hand, rejected bodies, the size limits, and the toolbars of a `CWinAppEx` program saved and loaded. |
 | `TestFramework.{h,cpp}` | Carried from Msgcore with the assertion macros deliberately identical. |
 
 ## Versioning
@@ -233,6 +237,7 @@ no release ever carried.
 | | |
 |---|---|
 | `C*_Ext.{h,cpp}` | Extensions over the MFC classes they are named for — `CBitmap`, `CBrush`, `CButton`, `CComboBox`, `CDC`, `CDialog`, `CEdit`, `CFont`, `CFrameWnd`, `CHeaderCtrl`, `CHotKeyCtrl`, `CIPAddressCtrl`, `CListBox` (with `CCheckListBox`), `CListCtrl`, `CMenu`, `COleTime`, `CProgressCtrl`, `CPen`, `CReBarCtrl`, `CRect`, `CRichEditCtrl`, `CStatic` (with `CPictureBox`, moved from `CBitmap_Ext` in 4.0.0.0), `CStatusBarCtrl`, `CString`, `CTabCtrl`, `CTime`, `CToolBarCtrl`, `CTreeCtrl`, `CView`, `CWnd`. `CRangeCtrl_Ext` holds `CSliderCtrl`, `CSpinButtonCtrl` and `CScrollBar`; `CDateCtrl_Ext` holds `CDateTimeCtrl` and `CMonthCalCtrl`. |
+| `CP2PmsgSettingsStore.{h,cpp}` | MFC's settings store (`CSettingsStore`) with the settings in a `P3PmsgItem` body instead of the registry, for a `CWinAppEx` program to install. The header says what still goes to the registry. |
 | `CWndApp_Ext.{h,cpp}` | Extensions over `CWinApp`: per-user and machine-wide data file paths, the module folder, the active view, the user name, posting a URL to open, and pumping messages until the queue is empty. |
 | `Clipboard_Ext.{h,cpp}` | Private-format clipboard transport for `P3PmsgItem` subtrees. |
 | `CStringParser.{h,cpp}` | The family's own `CString` parser. |
