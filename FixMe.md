@@ -14,7 +14,7 @@ layouts are done (2026-12-17), with an adapter for the status bar, and so is the
 pair. **Phase 3 is complete.** Phase 4 started: the settings store
 (4.0) is done (2026-12-17), and the `CMFCPropertyGridCtrl` pair (item 1) is
 written (2026-12-18).
-Version 4.0.0.0 (see Release).
+Version 4.0.0.0, released 2026-12-18 as tag `v4.0.0` (see Release).
 
 ## Why the order changed
 
@@ -230,7 +230,7 @@ message and icon.
 
 ## Release
 
-**Decided 2026-12-13: 4.0.0.0.** `CComboBox_Deserialise` and `CListCtrl_DeserialiseHeader` take a
+**Decided 2026-12-13: 4.0.0.0. Released 2026-12-18 (tag `v4.0.0`, tested against Msgcore 4.2.0).** `CComboBox_Deserialise` and `CListCtrl_DeserialiseHeader` take a
 `const P3PmsgItem&` (rule 4), which changes both exported names, and `CComboBox_Deserialise` now
 replaces instead of appending.
 - Every consumer must be rebuilt against 4.0.0.0.

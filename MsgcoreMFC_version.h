@@ -52,11 +52,12 @@
 //  CDateTimeCtrl, CMonthCalCtrl, CRichEditCtrl, CComboBoxEx, CHotKeyCtrl
 //  and CIPAddressCtrl pairs (FixMe.md phases 1 and 2), the CHeaderCtrl,
 //  CStatusBarCtrl, CToolBarCtrl and CReBarCtrl layout pairs and the CFrameWnd
-//  bar state pair (phase 3), CP2PmsgSettingsStore (phase 4), and CPictureBox moved to CStatic_Ext and the CHeaderCtrl_ helpers to CHeaderCtrl_Ext with
+//  bar state pair (phase 3), CP2PmsgSettingsStore and the CMFCPropertyGridCtrl pair (phase 4), and CPictureBox moved to CStatic_Ext and the CHeaderCtrl_ helpers to CHeaderCtrl_Ext with
 //  their exported names unchanged.  Every length these pairs write is in
 //  1/96 inch, not device pixels (MsgcoreUiLayouts R10; CWnd_LayoutDpi and
 //  CWnd_SetLayoutDpiOverride, new too).  Pairs added after 4.0.0.0 is tagged take a minor bump each
-//  (4.1, 4.2, ...).
+//  (4.1, 4.2, ...).  Released 2026-12-18 as tag v4.0.0, built and tested
+//  against Msgcore 4.2.0.
 //
 //  3.0.0.0 matched the PRODUCTVERSION this library had already been
 //  declaring, and Msgcore's identity at that release. The two are
