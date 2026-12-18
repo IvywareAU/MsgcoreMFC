@@ -656,6 +656,29 @@ static void ListPair_Cases()
         TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), -1);
         TF_CHECK_EQ(BodyImage(oBody), strRejected);
     }
+
+    TF_CASE("list pair: a single-selection list refuses two selected rows, and takes one (R8, F3)")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(MakeList(oFrom, oHost, 1201) &&
+                 oTo.Create ( WS_CHILD | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL
+                            , CRect(0, 0, 300, 200), oHost.Parent(), 1202 ) != FALSE);
+        FillList ( oFrom );                                 // rows 1 and 2 selected
+        oTo.InsertColumn ( 0, _T("before"), LVCFMT_LEFT, 40 );
+        oTo.InsertItem ( 0, _T("before") );
+        const ListState oBefore = ListSnapshot ( oTo );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListCtrl_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), -1);
+        TF_CHECK(ListSnapshot(oTo) == oBefore);
+        // One selected row is what such a list shows
+        oFrom.SetItemState ( 1, 0, LVIS_SELECTED );
+        P3PmsgItem oOne ( L"List", P3PmsgData() );
+        TF_CHECK_EQ(CListCtrl_Serialise(oFrom, oOne), 3);
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oOne), 3);
+        TF_CHECK(ListSnapshot(oTo).vSelected == std::vector<int>{ 2 });
+    }
 }
 
 // ---------------------------------------------------------------------------

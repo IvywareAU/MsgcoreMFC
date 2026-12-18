@@ -45,6 +45,8 @@
 //  the CComboBox, CComboBoxEx, CListBox, CListCtrl, CTabCtrl and CTreeCtrl
 //  pairs gave a body other than the 64-bit one; both were always read.
 //  Found by reading the MsgcoreUiLayouts corpus with a 32-bit build.
+//  Also: CListCtrl_Deserialise refuses two selected rows in a single-selection
+//  list (R8, MsgcoreUiLayouts F3); it applied them and the list kept one.
 //
 //  4.0.1.0: Builds from a side-by-side clone of Msgcore and MsgcoreMFC, the
 //  published build-from-source route; 4.0.0.0 failed there with LNK1104 on

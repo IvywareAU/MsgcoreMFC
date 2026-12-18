@@ -602,6 +602,16 @@ CListCtrl_Deserialise ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemList )
     catch_ALL_Cancel
     if ( !bValidated )
       return -1;
+    // R8: a single-selection list cannot show two selected rows, so the body
+    // is refused there, as the List pairs refuse it (MsgcoreUiLayouts F3)
+    if ( oCListCtrl.GetStyle() & LVS_SINGLESEL )
+    {
+      int nSelected = 0;
+      for ( const CListCtrl_Row& oRow : oState.vRows )
+        nSelected += oRow.bSelected ? 1 : 0;
+      if ( nSelected > 1 )
+        return -1;
+    }
     const UINT uDpi = CWnd_LayoutDpi ( oCListCtrl.GetSafeHwnd() );
     for ( CListCtrl_Column& oCol : oState.vColumns )
       oCol.nWidth = CControl_ToDevice ( oCol.nWidth, uDpi );
