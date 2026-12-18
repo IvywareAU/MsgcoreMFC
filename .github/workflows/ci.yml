@@ -1,0 +1,130 @@
+# Copyright © 2026 Ivyware Pty Ltd, Khrustal & Mann
+#              MELBOURNE, VICTORIA, AUSTRALIA, 3000
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+# implied. See the License for the specific language governing
+# permissions and limitations under the License.
+#
+# MsgcoreMFC CI -- the four configurations from fresh clones, and the unit
+# suite (tests\build_run_suite.bat) on Debug|x64.
+#
+# NOTES: The layout is the published build-from-source route: Msgcore and
+#        MsgcoreMFC cloned side by side, nothing else, and WDMSCS_LIB,
+#        WDMSCS_DEBUG and WDMSCS_VSUTILS absent. Inside the MSCS tree those
+#        variables and the outer Directory.Build.props hide exactly the faults
+#        a lone clone has; the first run of this layout found one (Msgcore.lib
+#        staged where this project did not look, LNK1104).
+#      : Msgcore is checked out at master unless a run is started by hand with
+#        another msgcore_ref, so a change that needs an unreleased Msgcore can
+#        be tested before Msgcore's master has it.
+#      : msbuild is located with vswhere and pinned to Visual Studio 2026
+#        (18.x), as the suite script pins its own toolchain; no setup action.
+#      : The suite creates real windows, hidden, on the runner's desktop. Its
+#        real-DPI cases print SKIPPED there: the runner's display is at 96 DPI.
+
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      msgcore_ref:
+        description: Msgcore branch, tag or SHA to build against
+        default: master
+        required: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    name: ${{ matrix.configuration }}|${{ matrix.platform }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false        # one broken configuration must not hide the others
+      matrix:
+        include:
+          # The solution names the 32-bit platform x86; the project calls it Win32.
+          - { configuration: Debug,   platform: x64, suite: true  }
+          - { configuration: Release, platform: x64, suite: false }
+          - { configuration: Debug,   platform: x86, suite: false }
+          - { configuration: Release, platform: x86, suite: false }
+
+    steps:
+      - name: Check out Msgcore
+        uses: actions/checkout@v5
+        with:
+          repository: IvywareAU/Msgcore
+          ref: ${{ inputs.msgcore_ref || 'master' }}
+          path: Msgcore
+
+      - name: Check out MsgcoreMFC (the commit under test)
+        uses: actions/checkout@v5
+        with:
+          path: MsgcoreMFC
+
+      - name: Assert the MSCS tree variables are absent
+        run: |
+          $leaked = @()
+          foreach ($name in 'WDMSCS_LIB', 'WDMSCS_DEBUG', 'WDMSCS_VSUTILS') {
+              $value = [Environment]::GetEnvironmentVariable($name)
+              if (-not [string]::IsNullOrEmpty($value)) { $leaked += "$name=$value" }
+          }
+          if ($leaked.Count) {
+              Write-Host "::error::Inherited MSCS tree variables: $($leaked -join ', ')"
+              exit 1
+          }
+          $props = Join-Path $env:GITHUB_WORKSPACE 'Directory.Build.props'
+          if (Test-Path $props) { Write-Host "::error::$props would make this an MSCS-tree build"; exit 1 }
+          Write-Host "Msgcore at $(git -C Msgcore log --oneline -1)"
+
+      - name: Locate MSBuild (Visual Studio 2026)
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vs = & $vswhere -version '[18.0,19.0)' -latest -products * `
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "No Visual Studio 2026 (18.x) with the C++ tools on this runner." }
+          $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
+          if (-not (Test-Path $msbuild)) { throw "MSBuild.exe not found under $vs" }
+          Write-Host "MSBuild: $msbuild"
+          "MSBUILD=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build MsgcoreMFC(2026).sln
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $env:MSBUILD 'MsgcoreMFC\MsgcoreMFC(2026).sln' `
+              "-p:Configuration=${{ matrix.configuration }}" "-p:Platform=${{ matrix.platform }}" `
+              -m -v:m -nologo -clp:NoSummary
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::msbuild exited $LASTEXITCODE"; exit $LASTEXITCODE }
+          $plat = if ('${{ matrix.platform }}' -eq 'x86') { 'Win32' } else { 'x64' }
+          foreach ($lib in 'MsgcoreMFC.lib', 'Msgcore.lib') {
+              $path = Join-Path $env:GITHUB_WORKSPACE "lib\$plat\${{ matrix.configuration }}\$lib"
+              if (-not (Test-Path $path)) { Write-Host "::error::$path was not staged"; exit 1 }
+          }
+
+      - name: Run the unit suite
+        if: matrix.suite
+        shell: cmd
+        run: call MsgcoreMFC\tests\build_run_suite.bat

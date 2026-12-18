@@ -436,12 +436,21 @@
 
        If this reference is ever removed, keep a check that fails the build when
        $(WDMSCS_LIB)\Msgcore.lib is missing. Silence is the defect being fixed
-       here, not the ordering by itself. -->
+       here, not the ordering by itself.
+
+       In a standalone clone the reference also hands Msgcore this project's
+       lib root. Msgcore's own Directory.Build.props otherwise defaults to ITS
+       OWN lib\, so a side-by-side clone staged Msgcore.lib in Msgcore\lib\...
+       and this project, looking in the shared ..\lib\..., failed with LNK1104
+       (found 2026-12-18, building fresh clones as CI does). Inside the MSCS
+       tree the outer Directory.Build.props already makes them agree, and
+       nothing is passed. -->
   <ItemGroup>
     <ProjectReference Include="..\Msgcore\Msgcore(2026).vcxproj">
       <Project>{c1e33b10-d6ce-44be-8f98-080196bc682b}</Project>
       <SetConfiguration>Configuration=$(Configuration)</SetConfiguration>
       <SetPlatform>Platform=$(Platform)</SetPlatform>
+      <AdditionalProperties Condition="'$(MsgcoreMFCStandalone)' == 'true'">WDMSCS_LIB_ROOT=$(WDMSCS_LIB_ROOT)</AdditionalProperties>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
       <UseLibraryDependencyInputs>false</UseLibraryDependencyInputs>
     </ProjectReference>
