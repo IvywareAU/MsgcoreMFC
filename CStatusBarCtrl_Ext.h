@@ -26,7 +26,7 @@
 //  NOTES: The body layout.  The item's own name and data are the caller's.
 //           Desc  one item per part, left to right; at least one
 //                   name = the part's text
-//                   data = its right edge in pixels from the bar's left
+//                   data = its right edge in 1/96 inch from the bar's left
 //                          (INT32), 0..CStatusBarCtrl_MaxEdge and never less
 //                          than the edge before.  The last part may have -1:
 //                          it reaches the end of the bar

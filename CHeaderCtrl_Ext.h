@@ -43,7 +43,7 @@ CHeaderCtrl_SetItemLPARAM( CHeaderCtrl *pHeader, int nColm, LPARAM lParam );
 //         a BLOB of 32-bit ints, and a column is named by its index
 //           data           [0] the column count n, at most
 //                          CHeaderCtrl_SerialiseMax; [1..n] widths in
-//                          pixels, 0..CHeaderCtrl_MaxWidth
+//                          1/96 inch (CWnd_LayoutDpi), 0..CHeaderCtrl_MaxWidth
 //           Attr  v      = layout version (INT32), CHeaderCtrl_LayoutVersion;
 //                          absent reads as 1, newer is rejected
 //                 Order  = n ints: the column shown at each position, left to

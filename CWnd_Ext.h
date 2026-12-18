@@ -47,3 +47,21 @@ IsRunAsAdministrator ( );
 //MsgcoreMFC_EXT UINT
 //CWnd_CloseTarget ( UINT nCWndTargetID );
 
+
+//
+//  Layout units (MsgcoreUiLayouts R10)
+//  NOTES: A length that a layout body carries is in logical units of 1/96
+//         inch, so that a body saved at one display scale reads the same at
+//         another.  The _Serialise and _Deserialise pairs convert with the
+//         DPI CWnd_LayoutDpi gives for the control they are given.
+//       : CWnd_LayoutDpi is the window's own DPI: 96 for a program that is
+//         not DPI aware, which Windows then scales as a bitmap.
+//       : CWnd_SetLayoutDpiOverride makes every pair use uDpi instead, for
+//         every window, until it is called again with 0.  It is for tests: a
+//         96-DPI machine cannot otherwise show the conversion.  It returns
+//         the override it replaced.
+constexpr UINT CWnd_LayoutDpiLogical = 96;
+MsgcoreMFC_EXT UINT
+CWnd_LayoutDpi ( HWND hWnd );
+MsgcoreMFC_EXT UINT
+CWnd_SetLayoutDpiOverride ( UINT uDpi );

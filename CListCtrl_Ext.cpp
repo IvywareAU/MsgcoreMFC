@@ -525,6 +525,7 @@ CListCtrl_Serialise ( CListCtrl& oCListCtrl, P3PmsgItem& oItemList )
 {
     CListCtrl_State oState;
     CListCtrl_Capture ( oCListCtrl, oState );
+    const UINT uDpi = CWnd_LayoutDpi ( oCListCtrl.GetSafeHwnd() );
     try
     {
       // Columns
@@ -533,7 +534,9 @@ CListCtrl_Serialise ( CListCtrl& oCListCtrl, P3PmsgItem& oItemList )
       P3PmsgItem oCols ( L"Columns", P3PmsgData() );
       for ( const CListCtrl_Column& oCol : oState.vColumns )
       {
-        P3PmsgItem oItem = CControl_TextItem ( oCol.strText, P3PmsgData((INT32)oCol.nWidth) );
+        const int  nWidth = max ( 0, min ( CControl_ToLogical ( oCol.nWidth, uDpi )
+                                         , CListCtrl_DeserialiseMaxWidth ) );
+        P3PmsgItem oItem  = CControl_TextItem ( oCol.strText, P3PmsgData((INT32)nWidth) );
         oItem.r_Attr().DeclareItem ( L"fmt", P3PmsgData((INT32)oCol.nFmt), true );
         if ( oState.bOrder )
           oItem.r_Attr().DeclareItem ( L"pos", P3PmsgData((INT32)oCol.nPos), true );
@@ -599,6 +602,9 @@ CListCtrl_Deserialise ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemList )
     catch_ALL_Cancel
     if ( !bValidated )
       return -1;
+    const UINT uDpi = CWnd_LayoutDpi ( oCListCtrl.GetSafeHwnd() );
+    for ( CListCtrl_Column& oCol : oState.vColumns )
+      oCol.nWidth = CControl_ToDevice ( oCol.nWidth, uDpi );
 
     // Apply, restoring the previous state if the control refuses a step
     CListCtrl_State oPrevious;

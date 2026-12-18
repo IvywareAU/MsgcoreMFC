@@ -4903,6 +4903,272 @@ static void BarState_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// Layout units: lengths in a body are 1/96 inch (MsgcoreUiLayouts R10)
+// ---------------------------------------------------------------------------
+
+// Makes every pair use uDpi for as long as this lives
+class LayoutDpi
+{
+public:
+    explicit LayoutDpi ( UINT uDpi ) : m_uWas ( CWnd_SetLayoutDpiOverride ( uDpi ) ) { }
+   ~LayoutDpi ( ) { CWnd_SetLayoutDpiOverride ( m_uWas ); }
+private:
+    UINT m_uWas;
+};
+
+static std::vector<int> BlobInts ( const P3PmsgItem& oItem )
+{
+    std::vector<int> v ( 64 );
+    v.resize ( oItem.r_data().c_vBlobCopy ( v.data(), v.size()*sizeof(int) ) / sizeof(int) );
+    return v;
+}
+
+static int ChildInt ( const P3PmsgItem& oItem, int i )
+{
+    P3PmsgCurs oCurs ( oItem.r_Desc() );
+    int n = INT_MIN;
+    if ( oCurs.Goto ( i ) )
+      CControl_ReadInt ( oCurs.r_item().r_data(), n );
+    return n;
+}
+
+static int ChildAttr ( const P3PmsgItem& oItem, int i, LPCWSTR lpszName )
+{
+    P3PmsgCurs oCurs ( oItem.r_Desc() );
+    int  n = INT_MIN;
+    bool bPresent = false;
+    if ( oCurs.Goto ( i ) )
+      CControl_ReadAttrInt ( oCurs.r_item(), lpszName, n, bPresent );
+    return n;
+}
+
+static int HeaderWidth ( CHeaderCtrl& o, int i )
+{
+    HDITEM oItem = { };
+    oItem.mask   = HDI_WIDTH;
+    o.GetItem ( i, &oItem );
+    return oItem.cxy;
+}
+
+// Every length a bar state body carries, in order, as "name=value"
+static std::vector<CString> BarLengths ( const P3PmsgItem& oBody )
+{
+    std::vector<CString> v;
+    auto fAttr = [&] ( const P3PmsgItem& oItem, LPCWSTR lpszName )
+    {
+        int  n = 0;
+        bool bPresent = false;
+        CControl_ReadAttrInt ( oItem, lpszName, n, bPresent );
+        CString str;
+        if ( bPresent )
+          str.Format ( _T("%s=%d"), lpszName, n );
+        v.push_back ( str );
+    };
+    fAttr ( oBody, L"cx" );
+    fAttr ( oBody, L"cy" );
+    const int nCount = CControl_ChildCount ( oBody );
+    P3PmsgCurs oCurs ( oBody.r_Desc() );
+    for ( int i = 0; i < nCount && oCurs.Goto ( i ); i++ )
+      for ( LPCWSTR lpszName : { L"x", L"y", L"mru", L"dl", L"dt", L"dr", L"db", L"fx", L"fy" } )
+        fAttr ( oCurs.r_item(), lpszName );
+    return v;
+}
+
+// What a 96-DPI body says at uDpi: each value converted, 32767 kept
+static std::vector<CString> AtDpi ( const std::vector<CString>& v96, UINT uDpi )
+{
+    std::vector<CString> v;
+    for ( const CString& str : v96 )
+    {
+      const int nAt = str.Find ( _T('=') );
+      if ( nAt < 0 ) { v.push_back ( str ); continue; }
+      const int n = _ttoi ( str.Mid ( nAt + 1 ) );
+      CString strOut;
+      strOut.Format ( _T("%s=%d"), (LPCTSTR)str.Left ( nAt ), n == 32767 ? n : ::MulDiv ( n, 96, (int)uDpi ) );
+      v.push_back ( strOut );
+    }
+    return v;
+}
+
+static void LayoutUnits_Cases()
+{
+    TF_CASE("layout units: the window's own DPI, 96 for this suite, and the override")
+    {
+        ControlHost oHost;
+        TF_CHECK_EQ(CWnd_LayoutDpi ( oHost.Parent()->GetSafeHwnd() ), (UINT)96);
+        {
+          LayoutDpi oDpi ( 144 );
+          TF_CHECK_EQ(CWnd_LayoutDpi ( oHost.Parent()->GetSafeHwnd() ), (UINT)144);
+          TF_CHECK_EQ(CWnd_LayoutDpi ( nullptr ), (UINT)144);
+        }
+        TF_CHECK_EQ(CWnd_LayoutDpi ( oHost.Parent()->GetSafeHwnd() ), (UINT)96);
+        TF_CHECK_EQ(CControl_ToLogical ( 101, 144 ), 67);         // 67.3
+        TF_CHECK_EQ(CControl_ToDevice  (  67, 144 ), 101);        // 100.5, to nearest
+        TF_CHECK_EQ(CControl_ToLogical (   0, 144 ), 0);
+        TF_CHECK_EQ(CControl_ToLogical ( -30, 144 ), -20);
+        TF_CHECK_EQ(CControl_ToDevice  ( 100, 192 ), 200);
+        TF_CHECK_EQ(CControl_ToLogical ( 123,  96 ), 123);
+    }
+
+    TF_CASE("layout units: CHeaderCtrl at 150 % writes 1/96 inch and reads it back")
+    {
+        ControlHost oHost;
+        CHeaderCtrl oFrom, oTo;
+        TF_CHECK(MakeHeader(oFrom, oHost.Parent(), 1951, { 150, 75, 101 }) &&
+                 MakeHeader(oTo,   oHost.Parent(), 1952, { 20, 20, 20 }));
+        P3PmsgItem oBody ( L"Header", P3PmsgData() );
+        {
+          LayoutDpi oDpi ( 144 );
+          TF_CHECK(CHeaderCtrl_Serialise(oFrom, oBody));
+          TF_CHECK(BlobInts(oBody) == (std::vector<int>{ 3, 100, 50, 67 }));
+          TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+          TF_CHECK_EQ(HeaderWidth(oTo, 0), 150);
+          TF_CHECK_EQ(HeaderWidth(oTo, 1), 75);
+          TF_CHECK_EQ(HeaderWidth(oTo, 2), 101);
+          // Saved again, it says the same
+          P3PmsgItem oAgain ( L"Header", P3PmsgData() );
+          TF_CHECK(CHeaderCtrl_Serialise(oTo, oAgain));
+          TF_CHECK(BlobInts(oAgain) == BlobInts(oBody));
+        }
+        // The same body at 100 % and at 200 %
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+        TF_CHECK(HeaderSnapshot(oTo)[0].Left(4) == _T("100/"));
+        TF_CHECK_EQ(HeaderWidth(oTo, 2), 67);
+        LayoutDpi oDpi ( 192 );
+        TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+        TF_CHECK_EQ(HeaderWidth(oTo, 0), 200);
+        TF_CHECK_EQ(HeaderWidth(oTo, 2), 134);
+        // A width at the limit is kept within it
+        CHeaderCtrl oWide;
+        TF_CHECK(MakeHeader(oWide, oHost.Parent(), 1953, { 32767 }));
+        TF_CHECK(CHeaderCtrl_Serialise(oWide, oBody));
+        TF_CHECK(BlobInts(oBody) == (std::vector<int>{ 1, 16384 }));
+    }
+
+    TF_CASE("layout units: CListCtrl columns at 150 %")
+    {
+        ControlHost oHost;
+        CListCtrl   oFrom, oTo;
+        TF_CHECK(oFrom.Create ( WS_CHILD | LVS_REPORT, CRect(0, 0, 400, 200), oHost.Parent(), 1954 ) &&
+                 oTo.Create   ( WS_CHILD | LVS_REPORT, CRect(0, 0, 400, 200), oHost.Parent(), 1955 ));
+        oFrom.InsertColumn ( 0, _T("Name"), LVCFMT_LEFT,  150 );
+        oFrom.InsertColumn ( 1, _T("Size"), LVCFMT_RIGHT,  91 );
+        P3PmsgItem oBody ( L"List", P3PmsgData() );
+        LayoutDpi oDpi ( 144 );
+        TF_CHECK_EQ(CListCtrl_Serialise(oFrom, oBody), 0);
+        P3PmsgItem oCols ( CControl_FindChild ( oBody, L"Columns" ) );
+        TF_CHECK_EQ(ChildInt(oCols, 0), 100);
+        TF_CHECK_EQ(ChildInt(oCols, 1), 61);                      // 60.7
+        TF_CHECK_EQ(CListCtrl_Deserialise(oTo, oBody), 0);
+        TF_CHECK_EQ(oTo.GetColumnWidth(0), 150);
+        TF_CHECK_EQ(oTo.GetColumnWidth(1), 92);                   // 91.5: one off, as R10 allows
+        // The header-only pair is the header's
+        P3PmsgItem oHeader ( L"Header", P3PmsgData() );
+        TF_CHECK(CListCtrl_SerialiseHeader(oFrom, oHeader));
+        TF_CHECK(BlobInts(oHeader) == (std::vector<int>{ 2, 100, 61 }));
+    }
+
+    TF_CASE("layout units: CStatusBarCtrl edges at 150 %, the last -1 kept")
+    {
+        ControlHost    oHost;
+        CStatusBarCtrl oFrom, oTo;
+        TF_CHECK(MakeStatus(oFrom, oHost, 1956) && MakeStatus(oTo, oHost, 1957));
+        int aEdges[3] = { 150, 300, -1 };
+        oFrom.SetParts ( 3, aEdges );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        LayoutDpi oDpi ( 144 );
+        TF_CHECK_EQ(CStatusBarCtrl_Serialise(oFrom, oBody), 3);
+        TF_CHECK_EQ(ChildInt(oBody, 0), 100);
+        TF_CHECK_EQ(ChildInt(oBody, 1), 200);
+        TF_CHECK_EQ(ChildInt(oBody, 2), -1);
+        TF_CHECK_EQ(CStatusBarCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(StatusSnapshot(oTo) == StatusSnapshot(oFrom));
+    }
+
+    TF_CASE("layout units: CToolBarCtrl separator widths at 150 %")
+    {
+        ControlHost  oHost;
+        CToolBarCtrl oFrom, oTo;
+        TF_CHECK(MakeTools(oFrom, oHost, 1958) && MakeTools(oTo, oHost, 1959));
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        LayoutDpi oDpi ( 144 );
+        TF_CHECK_EQ(CToolBarCtrl_Serialise(oFrom, oBody), 6);
+        TF_CHECK_EQ(ChildAttr(oBody, 2, L"sep"), 5);              // 8 is 5.3
+        TF_CHECK_EQ(ChildAttr(oBody, 4, L"sep"), 60);             // 90
+        TF_CHECK_EQ(CToolBarCtrl_Deserialise(oTo, oBody), 6);
+        TF_CHECK(ToolSnapshot(oTo) == ToolSnapshot(oFrom));       // 7.5 is 8 again
+    }
+
+    TF_CASE("layout units: CReBarCtrl band widths at 150 %")
+    {
+        ControlHost oHost;
+        CReBarCtrl  oFrom, oTo;
+        TF_CHECK(MakeBands(oFrom, oHost, 1960, 3, true, 1200) && MakeBands(oTo, oHost, 1961, 3, true, 1200));
+        SetBandInfo ( oFrom, 0, false, 150 );
+        SetBandInfo ( oFrom, 1, true,  240 );
+        P3PmsgItem oBody ( L"Bar", P3PmsgData() );
+        std::vector<int> vDevice;
+        for ( UINT i = 0; i < 3; i++ )
+        {
+          REBARBANDINFO b = { };
+          b.cbSize = REBARBANDINFO_V6_SIZE;
+          b.fMask  = RBBIM_SIZE;
+          oFrom.GetBandInfo ( i, &b );
+          vDevice.push_back ( (int)b.cx );
+        }
+        LayoutDpi oDpi ( 144 );
+        TF_CHECK_EQ(CReBarCtrl_Serialise(oFrom, oBody), 3);
+        for ( int i = 0; i < 3; i++ )
+          TF_CHECK_EQ(ChildAttr(oBody, i, L"cx"), ::MulDiv ( vDevice[i], 96, 144 ));
+        TF_CHECK_EQ(ChildAttr(oBody, 0, L"cx"), 100);
+        TF_CHECK_EQ(CReBarCtrl_Deserialise(oTo, oBody), 3);
+        TF_CHECK(Bands(oTo) == Bands(oFrom));
+    }
+
+    TF_CASE("layout units: bar state at 150 %: every length, the screen too, 32767 kept")
+    {
+        BarHost oFrom, oTo;
+        TF_CHECK(oFrom->Make() && oTo->Make());
+        oFrom->DockAll ( );
+        oTo->DockAll   ( );
+        oFrom->DockControlBar  ( &oFrom->m_aTools[0], AFX_IDW_DOCKBAR_LEFT );
+        oFrom->FloatControlBar ( &oFrom->m_aTools[1], CPoint(300, 240) );
+        oFrom->RecalcLayout ( );
+        P3PmsgItem o96 ( L"Bars", P3PmsgData() ), o144 ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrom, o96), 5);
+        {
+          LayoutDpi oDpi ( 144 );
+          TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrom, o144), 5);
+        }
+        const std::vector<CString> v96 = BarLengths ( o96 );
+        TF_CHECK(BarLengths(o144) == AtDpi(v96, 144));
+        TF_CHECK(std::find ( v96.begin(), v96.end(), CString(_T("mru=32767")) ) != v96.end());
+        // Read back at the same scale, the frame is arranged as it was
+        LayoutDpi oDpi ( 144 );
+        TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oTo, o144), 5);
+        // NOTES: Where the floating window is may be a pixel off: 271 is
+        //        181 logical, and that is 271.5
+        auto fPlaces = [] ( BarFrame& o )
+        {
+            std::vector<CString> v = BarSnapshot ( o );
+            for ( CString& str : v )
+              if ( str.Find ( _T('@') ) > 0 )
+                str = str.Left ( str.Find ( _T('@') ) );
+            return Joined ( v );
+        };
+        TF_CHECK(fPlaces(*oTo) == fPlaces(*oFrom));
+        CRect oFloatTo, oFloatFrom;
+        oTo->m_aTools[1].GetParentFrame()->GetWindowRect ( oFloatTo );
+        oFrom->m_aTools[1].GetParentFrame()->GetWindowRect ( oFloatFrom );
+        TF_CHECK(abs ( oFloatTo.left - oFloatFrom.left ) <= 1 && abs ( oFloatTo.top - oFloatFrom.top ) <= 1);
+        TF_CHECK(oFloatTo.Size() == oFloatFrom.Size());
+        P3PmsgItem oAgain ( L"Bars", P3PmsgData() );
+        TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oTo, oAgain), 5);
+        TF_CHECK(BarLengths(oAgain) == BarLengths(o144));
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -4928,4 +5194,5 @@ void RunControlBridgeSuite()
     ToolLayout_Cases();
     BandLayout_Cases();
     BarState_Cases();
+    LayoutUnits_Cases();
 }

@@ -19,6 +19,7 @@
 
 #include "StdAfx.h"
 #include "CWnd_Ext.h"
+#include <atomic>
 
 ///////////////////////////////////////////////////////////////////////
 //  CWnd message broadcasting
@@ -215,3 +216,38 @@ Cleanup:
     return fIsRunAsAdmin;
 }
 
+
+//
+//  Layout units (MsgcoreUiLayouts R10); refer CWnd_Ext.h
+static std::atomic<UINT> g_uLayoutDpiOverride { 0 };
+
+MsgcoreMFC_EXT UINT
+CWnd_SetLayoutDpiOverride ( UINT uDpi )
+{
+    return g_uLayoutDpiOverride.exchange ( uDpi );
+}
+
+MsgcoreMFC_EXT UINT
+CWnd_LayoutDpi ( HWND hWnd )
+{
+    if ( const UINT uOverride = g_uLayoutDpiOverride.load ( ) )
+      return uOverride;
+    // NOTES: GetDpiForWindow is Windows 10 1607 and later, and the floor is
+    //        the first Windows 10, so it is looked up rather than imported
+    using GetDpiForWindowFn = UINT (WINAPI*) ( HWND );
+    static const GetDpiForWindowFn pfnGetDpiForWindow = reinterpret_cast<GetDpiForWindowFn> (
+        ::GetProcAddress ( ::GetModuleHandleW ( L"user32.dll" ), "GetDpiForWindow" ) );
+    UINT uDpi = 0;
+    if ( pfnGetDpiForWindow && hWnd )
+      uDpi = pfnGetDpiForWindow ( hWnd );
+    if ( uDpi == 0 )
+    {
+      HDC hDC = ::GetDC ( hWnd );
+      if ( hDC )
+      {
+        uDpi = (UINT)::GetDeviceCaps ( hDC, LOGPIXELSX );
+        ::ReleaseDC ( hWnd, hDC );
+      }
+    }
+    return uDpi ? uDpi : CWnd_LayoutDpiLogical;
+}

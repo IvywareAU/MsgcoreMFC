@@ -238,5 +238,10 @@ replaces instead of appending.
 - Later phases add exports only, so each ships as a minor bump (4.1, 4.2, …), **counted from the
   4.0.0.0 release**. Until 4.0.0.0 is tagged, new pairs go into it rather than bumping a version no
   release has carried (decided 2026-12-13: the `CEdit` pair is in 4.0.0.0).
+- **Decided 2026-12-18: lengths are 1/96 inch** (MsgcoreUiLayouts R10). The `CHeaderCtrl`,
+  `CListCtrl`, `CStatusBarCtrl`, `CToolBarCtrl`, `CReBarCtrl` and bar state pairs convert with the
+  control's own DPI (`CWnd_LayoutDpi`), so a body saved at 150 % reads the same at 100 %. It goes
+  into 4.0.0.0 so that no released body is in device pixels. `CWnd_SetLayoutDpiOverride` lets the
+  suite show the conversion on a 96-DPI machine.
 - Moving `CHeaderCtrl` and `CPictureBox` must not change exported names. If it has to, that
   release is a major version.

@@ -198,6 +198,12 @@ CStatusBarCtrl_Serialise ( CStatusBarCtrl& oCStatusBarCtrl, P3PmsgItem& oItemBar
       if ( !Capture ( oCStatusBarCtrl, vParts ) || !IsValid ( vParts ) )
         return -1;
     }
+    // NOTES: Logical edges keep their order, and are no larger at 96 DPI or
+    //        more.  Below it they are cut to the most the layout allows
+    const UINT uDpi = CWnd_LayoutDpi ( oCStatusBarCtrl.GetSafeHwnd() );
+    for ( Part& oPart : vParts )
+      if ( oPart.nEdge != -1 )
+        oPart.nEdge = min ( CControl_ToLogical ( oPart.nEdge, uDpi ), CStatusBarCtrl_MaxEdge );
     try
     {
       // NOTES: Only when there are some (refer CControl_ChildCount)
@@ -249,6 +255,10 @@ CStatusBarCtrl_Deserialise ( CStatusBarCtrl& oCStatusBarCtrl, const P3PmsgItem& 
     catch_ALL_Cancel
     if ( !bValidated )
       return -1;
+    const UINT uDpi = CWnd_LayoutDpi ( oCStatusBarCtrl.GetSafeHwnd() );
+    for ( Part& oPart : vParts )
+      if ( oPart.nEdge != -1 )
+        oPart.nEdge = CControl_ToDevice ( oPart.nEdge, uDpi );
     PartsMode oMode ( oCStatusBarCtrl );
     Parts     vPrevious;
     if ( !Capture ( oCStatusBarCtrl, vPrevious ) )

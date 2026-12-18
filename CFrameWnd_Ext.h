@@ -43,7 +43,7 @@
 //                        data = its control ID
 //                 Bar    a control bar; data = its control ID
 //                   Attr vis   = 1 shown, 0 hidden [1]
-//                        mru   = width of a bar that wraps [32767]
+//                        mru   = width of a bar that wraps [32767, none]
 //                      and for a bar in a Dock or a Float
 //                        x, y  = top left within it; required there
 //                        dock  = the side it was last docked at [0, none]
@@ -54,6 +54,9 @@
 //           Attr  v      = layout version (INT32), CFrameWnd_BarStateVersion;
 //                          absent reads as 1, newer is rejected
 //                 cx, cy = screen size the places are for [this screen's]
+//       : Every place, size and rectangle, and cx, cy, is in 1/96 inch
+//         (CWnd_LayoutDpi for the frame).  mru 32767 is no width, and is
+//         kept as it is
 //       : Bars are recognised by control ID.  A frame with two alike, or one
 //         with the ID 0, is refused both ways.  CToolBar::Create gives every
 //         toolbar AFX_IDW_TOOLBAR unless told otherwise

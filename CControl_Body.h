@@ -25,6 +25,7 @@
 
 #pragma   once
 #include "P2Pmsg.h"
+#include "CWnd_Ext.h"
 
 //
 //  Reads a small integer cell
@@ -290,4 +291,29 @@ inline void
 CControl_WriteLayoutVersion ( P3PmsgItem& oItem, int nCurrent )
 {
     oItem.r_Attr().DeclareItem ( L"v", P3PmsgData((INT32)nCurrent), true );
+}
+
+//
+//  Lengths in a body are logical: 1/96 inch (MsgcoreUiLayouts R10)
+//  NOTES: _Serialise converts what it captured with CControl_ToLogical, and
+//         _Deserialise converts what it parsed, after the body's own range
+//         checks, with CControl_ToDevice; capture, apply and roll back stay
+//         in device pixels.  Both round to nearest, as MulDiv does.  0 stays
+//         0.  A marker such as a last status-bar edge of -1 is the caller's
+//         to keep.
+//       : uDpi comes from CWnd_LayoutDpi, once per call, for the control
+inline int
+CControl_ToLogical ( int nDevice, UINT uDpi )
+{
+    if ( uDpi == CWnd_LayoutDpiLogical || uDpi == 0 )
+      return nDevice;
+    return ::MulDiv ( nDevice, (int)CWnd_LayoutDpiLogical, (int)uDpi );
+}
+
+inline int
+CControl_ToDevice ( int nLogical, UINT uDpi )
+{
+    if ( uDpi == CWnd_LayoutDpiLogical || uDpi == 0 )
+      return nLogical;
+    return ::MulDiv ( nLogical, (int)uDpi, (int)CWnd_LayoutDpiLogical );
 }

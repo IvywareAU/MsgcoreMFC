@@ -83,7 +83,7 @@ CListCtrl_DeserialiseHeader ( CListCtrl& oCListCtrl, const P3PmsgItem& oItemHead
 //                           as none
 //           Desc  Columns   one item per column, in column index order
 //                             name = header text
-//                             data = width in pixels (INT32), 0..32767
+//                             data = width in 1/96 inch (INT32), 0..32767
 //                             Attr fmt = LVCFMT_LEFT, _RIGHT or _CENTER
 //                                        (INT32); absent reads as LEFT
 //                                  pos = display position (INT32); either

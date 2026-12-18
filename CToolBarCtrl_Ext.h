@@ -34,7 +34,7 @@
 //                          TBSTATE_PRESSED, which is the mouse being down;
 //                          absent reads as TBSTATE_ENABLED
 //                        sep   = for a separator, and only for one, its width
-//                          in pixels (INT32), 0..CToolBarCtrl_MaxWidth; 0 is
+//                          in 1/96 inch (INT32), 0..CToolBarCtrl_MaxWidth; 0 is
 //                          the control's usual width
 //           Attr  v      = layout version (INT32), CToolBarCtrl_LayoutVersion;
 //                          absent reads as 1, newer is rejected

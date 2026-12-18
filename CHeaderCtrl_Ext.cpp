@@ -261,9 +261,10 @@ CHeaderCtrl_Serialise ( CHeaderCtrl& oCHeaderCtrl, P3PmsgItem& oItemHeader )
       return FALSE;
     const int nAll   = (int)oLayout.vWidths.size ( );
     const int nCount = min ( nAll, CHeaderCtrl_SerialiseMax );
+    const UINT uDpi = CWnd_LayoutDpi ( oCHeaderCtrl.GetSafeHwnd() );
     std::vector<int> vInts ( 1, nCount );
     for ( int i = 0; i < nCount; i++ )
-      vInts.push_back ( max ( 0, min ( oLayout.vWidths[i], CHeaderCtrl_MaxWidth ) ) );
+      vInts.push_back ( max ( 0, min ( CControl_ToLogical ( oLayout.vWidths[i], uDpi ), CHeaderCtrl_MaxWidth ) ) );
     try
     {
       oItemHeader.r_data() = P3PmsgData ( (void*)vInts.data(), vInts.size()*sizeof(int) );
@@ -318,6 +319,9 @@ CHeaderCtrl_Deserialise ( CHeaderCtrl& oCHeaderCtrl, const P3PmsgItem& oItemHead
     Layout oPrevious;
     if ( !bValidated || !Capture ( oCHeaderCtrl, oPrevious ) )
       return FALSE;
+    const UINT uDpi = CWnd_LayoutDpi ( oCHeaderCtrl.GetSafeHwnd() );
+    for ( int& nWidth : oLayout.vWidths )
+      nWidth = CControl_ToDevice ( nWidth, uDpi );
 
     if ( Apply ( oCHeaderCtrl, oLayout, oPrevious ) )
       return TRUE;

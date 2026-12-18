@@ -204,6 +204,7 @@ CToolBarCtrl_Serialise ( CToolBarCtrl& oCToolBarCtrl, P3PmsgItem& oItemBar )
          oCToolBarCtrl.GetButtonCount() > CToolBarCtrl_SerialiseMax  ||
          !Capture ( oCToolBarCtrl, vEntries )                           )
       return -1;
+    const UINT uDpi = CWnd_LayoutDpi ( oCToolBarCtrl.GetSafeHwnd() );
     try
     {
       // NOTES: Only when there are some (refer CControl_ChildCount)
@@ -215,7 +216,7 @@ CToolBarCtrl_Serialise ( CToolBarCtrl& oCToolBarCtrl, P3PmsgItem& oItemBar )
         oItem.r_Attr().DeclareItem ( L"state", P3PmsgData((INT32)oEntry.nState), true );
         if ( oEntry.bSep )
         {
-          const int nWidth = max ( 0, min ( oEntry.nWidth, CToolBarCtrl_MaxWidth ) );
+          const int nWidth = max ( 0, min ( CControl_ToLogical ( oEntry.nWidth, uDpi ), CToolBarCtrl_MaxWidth ) );
           oItem.r_Attr().DeclareItem ( L"sep", P3PmsgData((INT32)nWidth), true );
         }
         oItemBar.r_Desc() += oItem;
@@ -260,6 +261,9 @@ CToolBarCtrl_Deserialise ( CToolBarCtrl& oCToolBarCtrl, const P3PmsgItem& oItemB
     Entries vPrevious;
     if ( !bValidated || !Capture ( oCToolBarCtrl, vPrevious ) || !HasAll ( vPrevious, vEntries ) )
       return -1;
+    const UINT uDpi = CWnd_LayoutDpi ( oCToolBarCtrl.GetSafeHwnd() );
+    for ( Entry& oEntry : vEntries )
+      oEntry.nWidth = CControl_ToDevice ( oEntry.nWidth, uDpi );
 
     oCToolBarCtrl.SetRedraw ( FALSE );
     const bool bApplied = Apply ( oCToolBarCtrl, vEntries );

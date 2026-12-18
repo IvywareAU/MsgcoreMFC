@@ -201,6 +201,7 @@ CReBarCtrl_Serialise ( CReBarCtrl& oCReBarCtrl, P3PmsgItem& oItemBar )
          oCReBarCtrl.GetBandCount() > CReBarCtrl_SerialiseMax   ||
          !Capture ( oCReBarCtrl, vEntries ) || !IsUnique ( vEntries ) )
       return -1;
+    const UINT uDpi = CWnd_LayoutDpi ( oCReBarCtrl.GetSafeHwnd() );
     try
     {
       // NOTES: Only when there are some (refer CControl_ChildCount)
@@ -209,7 +210,8 @@ CReBarCtrl_Serialise ( CReBarCtrl& oCReBarCtrl, P3PmsgItem& oItemBar )
       for ( const Entry& oEntry : vEntries )
       {
         P3PmsgItem oItem ( L"Band", P3PmsgData((INT32)oEntry.nID) );
-        oItem.r_Attr().DeclareItem ( L"cx",    P3PmsgData((INT32)oEntry.nWidth), true );
+        const int nWidth = min ( CControl_ToLogical ( oEntry.nWidth, uDpi ), CReBarCtrl_MaxWidth );
+        oItem.r_Attr().DeclareItem ( L"cx",    P3PmsgData((INT32)nWidth), true );
         oItem.r_Attr().DeclareItem ( L"state", P3PmsgData((INT32)oEntry.nState), true );
         oItemBar.r_Desc() += oItem;
       }
@@ -254,6 +256,9 @@ CReBarCtrl_Deserialise ( CReBarCtrl& oCReBarCtrl, const P3PmsgItem& oItemBar )
     if ( !bValidated || !Capture ( oCReBarCtrl, vPrevious ) ||
          !IsUnique ( vPrevious ) || !HasAll ( vPrevious, vEntries ) )
       return -1;
+    const UINT uDpi = CWnd_LayoutDpi ( oCReBarCtrl.GetSafeHwnd() );
+    for ( Entry& oEntry : vEntries )
+      oEntry.nWidth = CControl_ToDevice ( oEntry.nWidth, uDpi );
 
     oCReBarCtrl.SetRedraw ( FALSE );
     const bool bApplied = Apply ( oCReBarCtrl, vEntries );

@@ -30,7 +30,7 @@
 //           Desc  one item per band, in order, hidden ones included
 //                   name = Band; for a reader only
 //                   data = the band's ID (INT32), see below
-//                   Attr cx    = width asked for in pixels (INT32),
+//                   Attr cx    = width asked for in 1/96 inch (INT32),
 //                          0..CReBarCtrl_MaxWidth; required
 //                        state = RBBS_BREAK, RBBS_HIDDEN or both (INT32);
 //                          absent reads as neither

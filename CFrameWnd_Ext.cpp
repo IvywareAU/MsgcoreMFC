@@ -550,6 +550,46 @@ namespace
         return oState.vBars.size() <= (size_t)CFrameWnd_BarStateMax;
     }
 
+    //
+    //  Converts every length of a state, to logical units for a body or back
+    //  to device pixels (MsgcoreUiLayouts R10)
+    //  NOTES: The screen size too: MFC moves places by the ratio of the
+    //         screen they were saved on to this one, which this leaves as it
+    //         was, while a bar's sizes come back right.  A logical value is
+    //         kept within what the layout allows
+    void
+    Convert ( State& oState, UINT uDpi, bool bToLogical )
+    {
+        auto f = [&] ( LONG nValue, int nMin )
+        {
+            if ( !bToLogical )
+              return (LONG)CControl_ToDevice ( (int)nValue, uDpi );
+            return (LONG)max ( nMin, min ( CControl_ToLogical ( (int)nValue, uDpi ), nMaxWidth ) );
+        };
+        auto fPoint = [&] ( CPoint& oPoint )
+        {
+            oPoint.x = f ( oPoint.x, -nMaxWidth );
+            oPoint.y = f ( oPoint.y, -nMaxWidth );
+        };
+        if ( oState.oScreen.cx > 0 )
+        {
+          oState.oScreen.cx = f ( oState.oScreen.cx, 1 );
+          oState.oScreen.cy = f ( oState.oScreen.cy, 1 );
+        }
+        for ( Site& oSite : oState.vSites )
+          fPoint ( oSite.oAt );
+        for ( Bar& oBar : oState.vBars )
+        {
+          // NOTES: CControlBar's default, 32767, is no width: it stays
+          if ( oBar.nWidth < nMaxWidth )
+            oBar.nWidth = min ( (int)f ( oBar.nWidth, 0 ), nMaxWidth );
+          fPoint ( oBar.oAt );
+          fPoint ( oBar.oFloat );
+          oBar.oDock = CRect ( f ( oBar.oDock.left,  -nMaxWidth ), f ( oBar.oDock.top,    -nMaxWidth )
+                             , f ( oBar.oDock.right, -nMaxWidth ), f ( oBar.oDock.bottom, -nMaxWidth ) );
+        }
+    }
+
     void
     WriteAttr ( P3PmsgItem& oItem, LPCWSTR lpszName, int nValue )
     {
@@ -623,6 +663,7 @@ CFrameWnd_SerialiseBarState ( CFrameWnd& oCFrameWnd, P3PmsgItem& oItemBars )
       State oState;
       if ( !Capture ( oCFrameWnd, oState ) )
         return -1;
+      Convert ( oState, CWnd_LayoutDpi ( oCFrameWnd.GetSafeHwnd() ), true );
       // NOTES: Only when there are some (refer CControl_ChildCount)
       if ( oItemBars.IsDescendant() )
         oItemBars.r_Desc().Truncate ( );
@@ -672,6 +713,7 @@ CFrameWnd_DeserialiseBarState ( CFrameWnd& oCFrameWnd, const P3PmsgItem& oItemBa
     catch_ALL_Cancel
     if ( !bValidated )
       return -1;
+    Convert ( oState, CWnd_LayoutDpi ( oCFrameWnd.GetSafeHwnd() ), false );
     try
     {
       Apply ( oCFrameWnd, oState );
