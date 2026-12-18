@@ -40,6 +40,11 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.0.1.0: Builds from a side-by-side clone of Msgcore and MsgcoreMFC, the
+//  published build-from-source route; 4.0.0.0 failed there with LNK1104 on
+//  Msgcore.lib, which Msgcore staged in its own lib\.  No source or export
+//  changes; GitHub CI builds that layout from now on.
+//
 //  4.0.0.0: CComboBox_Deserialise and CListCtrl_DeserialiseHeader take a
 //  const P3PmsgItem& and replace, rather than add to, what the control shows.
 //  The parameter change alters both exported names, so every consumer must be
@@ -66,22 +71,22 @@
 //  lockstep release neither wants.
 #define MSGCOREMFC_VERSION_MAJOR  4
 #define MSGCOREMFC_VERSION_MINOR  0
-#define MSGCOREMFC_VERSION_PATCH  0
+#define MSGCOREMFC_VERSION_PATCH  1
 #define MSGCOREMFC_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define MSGCOREMFC_VERSION_COMMAS 4,0,0,0
+#define MSGCOREMFC_VERSION_COMMAS 4,0,1,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "MSGCOREMFC_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define MSGCOREMFC_VERSION_STRING "4.0.0.0"
+#define MSGCOREMFC_VERSION_STRING "4.0.1.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04000000 is 4.0.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
-#define MSGCOREMFC_VERSION_HEX    0x04000000
+//  0x04000100 is 4.0.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
+#define MSGCOREMFC_VERSION_HEX    0x04000100
 
 //  Fixed identity strings shared by the resource.
 #define MSGCOREMFC_COMPANY_NAME   "Ivyware Pty Ltd, Khrustal & Mann"
