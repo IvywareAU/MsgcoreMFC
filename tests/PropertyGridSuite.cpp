@@ -616,4 +616,76 @@ void RunPropertyGridSuite()
         TF_CHECK_EQ(CMFCPropertyGrid_Serialise(oNoWindow, oBody), -1);
         TF_CHECK_EQ(CMFCPropertyGrid_Deserialise(oNoWindow, Body()), -1);
     }
+    TF_CASE("property grid: VT_INT and VT_UINT rows, the types Msgcore gives INT32 and UINT32 cells")
+    {
+        // NOTES: COleVariant's == asserts on these two, which the pair must
+        //        not use for them; the suite's assert trap fails the case
+        GridHost             oHost;
+        CMFCPropertyGridCtrl oGrid;
+        TF_CHECK(MakeGrid(oGrid, oHost, 2114));
+        COleVariant varInt;   varInt.vt  = VT_INT;  varInt.intVal   = 5;
+        COleVariant varUInt;  varUInt.vt = VT_UINT; varUInt.uintVal = 6;
+        CMFCPropertyGridProperty *pInt  = new CMFCPropertyGridProperty ( _T("Int"),  varInt,  nullptr );
+        CMFCPropertyGridProperty *pUInt = new CMFCPropertyGridProperty ( _T("UInt"), varUInt, nullptr );
+        oGrid.AddProperty ( pInt );
+        oGrid.AddProperty ( pUInt );
+        std::vector<CMFCPropertyGridProperty*> vSeen;
+        CMFCPropertyGrid_RowHandler oHandler;
+        oHandler.pvContext  = &vSeen;
+        oHandler.pfnChanged = [] ( CMFCPropertyGridProperty& p, void *pv )
+                              { static_cast<std::vector<CMFCPropertyGridProperty*>*>(pv)->push_back ( &p ); };
+        P3PmsgItem oBody = Body ( );
+        oBody.r_Desc() += Cell ( L"Int",  P3PmsgData((INT32)-9) );
+        oBody.r_Desc() += Cell ( L"UInt", P3PmsgData((UINT32)6) );      // what it holds
+        TF_CHECK_EQ(CMFCPropertyGrid_Deserialise(oGrid, oBody, &oHandler), 2);
+        TF_CHECK(pInt->GetValue().vt == VT_INT && pInt->GetValue().intVal == -9);
+        TF_CHECK(pUInt->GetValue().vt == VT_UINT && pUInt->GetValue().uintVal == 6u);
+        TF_CHECK(vSeen.size() == 1 && vSeen[0] == pInt);
+        vSeen.clear ( );
+        TF_CHECK_EQ(CMFCPropertyGrid_Deserialise(oGrid, oBody, &oHandler), 2);
+        TF_CHECK(vSeen.empty());
+        P3PmsgItem oSaved = Body ( );
+        TF_CHECK_EQ(CMFCPropertyGrid_Serialise(oGrid, oSaved), 2);
+    }
+
+    TF_CASE("property grid: pfnChanged names each row whose value changed, once the body is in")
+    {
+        GridHost             oHost;
+        CMFCPropertyGridCtrl oGrid;
+        TF_CHECK(MakeGrid(oGrid, oHost, 2113));
+        GridRows r = FillGrid ( oGrid, false, true );
+        HandlerLog oLog;
+        CMFCPropertyGrid_RowHandler oHandler = Handler ( oLog );
+        struct Seen { std::vector<CMFCPropertyGridProperty*> v; HandlerLog *pLog; } oSeen { { }, &oLog };
+        oHandler.pvContext  = &oSeen;
+        oHandler.pfnSave    = [] ( CMFCPropertyGridProperty& p, P3PmsgData& o, void *pv ) { return RowSave ( p, o, static_cast<Seen*>(pv)->pLog ); };
+        oHandler.pfnCheck   = [] ( CMFCPropertyGridProperty& p, const P3PmsgData& o, void *pv ) { return RowCheck ( p, o, static_cast<Seen*>(pv)->pLog ); };
+        oHandler.pfnLoad    = [] ( CMFCPropertyGridProperty& p, const P3PmsgData& o, void *pv ) { return RowLoad ( p, o, static_cast<Seen*>(pv)->pLog ); };
+        oHandler.pfnChanged = [] ( CMFCPropertyGridProperty& p, void *pv ) { static_cast<Seen*>(pv)->v.push_back ( &p ); };
+
+        // Text and the custom row change; Count and Back are given what they
+        // have; Misc only closes
+        P3PmsgItem oBody = Body ( );
+        P3PmsgItem oLook ( L"Look", P3PmsgData() );
+        oLook.r_Desc() += Cell ( L"Text",  P3PmsgData(L"changed") );
+        oLook.r_Desc() += Cell ( L"Count", P3PmsgData((INT32)42) );
+        oLook.r_Desc() += Cell ( L"Back",  P3PmsgData((UINT32)RGB(1, 2, 3)) );
+        oBody.r_Desc() += oLook;
+        P3PmsgItem oMisc ( L"Misc", P3PmsgData() );
+        oMisc.r_Attr().DeclareItem ( L"exp", P3PmsgData((INT32)1), true );
+        oMisc.r_Desc() += Cell ( L"Custom", P3PmsgData((INT32)5) );
+        oBody.r_Desc() += oMisc;
+        TF_CHECK_EQ(CMFCPropertyGrid_Deserialise(oGrid, oBody, &oHandler), 6);
+        TF_CHECK_EQ((int)oSeen.v.size(), 2);
+        TF_CHECK(oSeen.v.size() == 2 && oSeen.v[0] == r.pText && oSeen.v[1] == r.pCustom);
+        TF_CHECK(r.gMisc->IsExpanded());
+        // The same body again changes nothing, and says so
+        oSeen.v.clear ( );
+        TF_CHECK_EQ(CMFCPropertyGrid_Deserialise(oGrid, oBody, &oHandler), 6);
+        TF_CHECK(oSeen.v.empty());
+        // A refused body tells of nothing
+        TF_CHECK_EQ(CMFCPropertyGrid_Deserialise(oGrid, BodyWith(L"Look", Cell(L"Count", P3PmsgData((INT32)500))), &oHandler), -1);
+        TF_CHECK(oSeen.v.empty());
+        TF_CHECK_EQ(oHost.m_nChanged, 0);
+    }
 }

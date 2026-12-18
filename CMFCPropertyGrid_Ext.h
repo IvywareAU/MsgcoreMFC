@@ -44,16 +44,24 @@
 //         later on.  A pfnLoad that returns FALSE must leave its row as it
 //         was: the rows before it are then undone.  The cell comes from the
 //         body: rule 3 applies to it.
+//       : pfnChanged, optional and for any row, is told of each row whose
+//         value a body changed (not of a group only opened or closed), in
+//         the body's order, once the whole body is in.  For a handler's row,
+//         changed means its cell differs from what pfnSave gave before.  A
+//         program that wants a hub's change to look like the user's sends
+//         its grid's OnPropertyChanged from here
 //       : TargetcoreMFC supplies one for its own row classes
 typedef BOOL (*PFNPROPGRIDROWSAVE)  ( CMFCPropertyGridProperty& oProp, P3PmsgData& oValue, void *pvContext );
 typedef BOOL (*PFNPROPGRIDROWCHECK) ( CMFCPropertyGridProperty& oProp, const P3PmsgData& oValue, void *pvContext );
 typedef BOOL (*PFNPROPGRIDROWLOAD)  ( CMFCPropertyGridProperty& oProp, const P3PmsgData& oValue, void *pvContext );
+typedef void (*PFNPROPGRIDROWCHANGED) ( CMFCPropertyGridProperty& oProp, void *pvContext );
 struct CMFCPropertyGrid_RowHandler
 {
     PFNPROPGRIDROWSAVE  pfnSave   = nullptr;
     PFNPROPGRIDROWCHECK pfnCheck  = nullptr;
     PFNPROPGRIDROWLOAD  pfnLoad   = nullptr;
     void               *pvContext = nullptr;
+    PFNPROPGRIDROWCHANGED pfnChanged = nullptr;
 };
 
 //

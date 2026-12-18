@@ -462,6 +462,7 @@ namespace
         LOGFONTW                  oFontBefore   = { };
         P3PmsgData                oCustomBefore;
         BOOL                      bExpandBefore = FALSE;
+        bool                      bChanged      = false;
     };
 
     struct ReadState
@@ -570,6 +571,23 @@ namespace
     }
 
     //
+    //  Whether a row already holds a value
+    //  NOTES: COleVariant's == asserts on VT_INT and VT_UINT, the types
+    //         Msgcore gives INT32 and UINT32 cells (P2PmsgData_var), so a
+    //         P2PropertiesWnd row has them; both are compared here
+    bool
+    Grid_SameValue ( const COleVariant& varHeld, const COleVariant& var )
+    {
+        if ( varHeld.vt != var.vt )
+          return false;
+        if ( var.vt == VT_INT )
+          return varHeld.intVal == var.intVal;
+        if ( var.vt == VT_UINT )
+          return varHeld.uintVal == var.uintVal;
+        return varHeld == var;
+    }
+
+    //
     //  Keeps a row's state before it is changed
     bool
     Grid_Keep ( Plan& oPlan, const CMFCPropertyGrid_RowHandler *pHandler )
@@ -599,10 +617,11 @@ namespace
     //
     //  Sets one row, to the plan or back to what it was
     bool
-    Grid_Set ( const Plan& oPlan, bool bUndo, const CMFCPropertyGrid_RowHandler *pHandler )
+    Grid_Set ( Plan& oPlan, bool bUndo, const CMFCPropertyGrid_RowHandler *pHandler )
     {
         CMFCPropertyGridProperty& oProp = *oPlan.pProp;
         bool bDone = true;
+        oPlan.bChanged = false;
         switch ( oPlan.eKind )
         {
           case Kind::Group:
@@ -610,8 +629,11 @@ namespace
           case Kind::Plain:
           {
             const COleVariant& var = bUndo ? oPlan.varBefore : oPlan.varValue;
-            if ( !( oProp.GetValue() == var ) )
+            if ( !Grid_SameValue ( oProp.GetValue(), var ) )
+            {
               oProp.SetValue ( var );
+              oPlan.bChanged = true;
+            }
             break;
           }
           case Kind::Color:
@@ -619,7 +641,10 @@ namespace
             CMFCPropertyGridColorProperty& oColorProp = static_cast<CMFCPropertyGridColorProperty&>(oProp);
             const COLORREF oColor = bUndo ? oPlan.oColorBefore : oPlan.oColor;
             if ( oColorProp.GetColor() != oColor )
+            {
               oColorProp.SetColor ( oColor );
+              oPlan.bChanged = true;
+            }
             break;
           }
           case Kind::Font:
@@ -633,12 +658,16 @@ namespace
               oHeld      = oFont;
               oHeldColor = oColor;
               oProp.Redraw ( );
+              oPlan.bChanged = true;
             }
             break;
           }
           case Kind::Custom:
             bDone = pHandler->pfnLoad ( oProp, bUndo ? oPlan.oCustomBefore : oPlan.oCustom
                                       , pHandler->pvContext ) != FALSE;
+            // NOTES: Msgcore's operator == compares type and bytes; it is not
+            //        declared const
+            oPlan.bChanged = bDone && !( const_cast<P3PmsgData&>(oPlan.oCustomBefore) == oPlan.oCustom );
             break;
         }
         // NOTES: After the value, and only when it was set: an undo puts back
@@ -754,5 +783,9 @@ CMFCPropertyGrid_Deserialise ( CMFCPropertyGridCtrl& oGrid, const P3PmsgItem& oI
         Grid_Set ( oState.vPlans[j], true, pHandler );
       return -1;
     }
+    if ( pHandler && pHandler->pfnChanged )
+      for ( Plan& oPlan : oState.vPlans )
+        if ( oPlan.bChanged )
+          pHandler->pfnChanged ( *oPlan.pProp, pHandler->pvContext );
     return (int)nPlans;
 }
