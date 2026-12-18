@@ -69,6 +69,7 @@ cl /nologo /EHsc /MDd /std:c++20 /Zc:wchar_t ^
    "%HERE%SuiteMain.cpp" "%HERE%TestFramework.cpp" ^
    "%HERE%MsgcoreMFCSuite.cpp" "%HERE%P2PmsgBridgeSuite.cpp" ^
    "%HERE%ControlBridgeSuite.cpp" "%HERE%SettingsStoreSuite.cpp" ^
+   "%HERE%PropertyGridSuite.cpp" ^
    /link /LIBPATH:"%LIBDIR%" MsgcoreMFC.lib Msgcore.lib comsuppwd.lib comctl32.lib ^
    /OUT:"%OUTDIR%\msgcoremfc_suite.exe"
 if errorlevel 1 goto :fail_build

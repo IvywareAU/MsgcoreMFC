@@ -91,6 +91,8 @@ int main(int /*argc*/, char* /*argv*/[])
         RunControlBridgeSuite();
         printf("\n[Settings store]\n");
         RunSettingsStoreSuite();
+        printf("\n[Property grid]\n");
+        RunPropertyGridSuite();
     }
     else
     {

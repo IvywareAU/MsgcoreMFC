@@ -108,6 +108,9 @@
     <ClCompile Include="CP2PmsgSettingsStore.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CMFCPropertyGrid_Ext.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CListBox_Ext.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -257,6 +260,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CP2PmsgSettingsStore.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CMFCPropertyGrid_Ext.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CListBox_Ext.h">

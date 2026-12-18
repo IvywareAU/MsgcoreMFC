@@ -92,3 +92,4 @@ void RunMsgcoreMFCSuite();
 void RunP2PmsgBridgeSuite();
 void RunControlBridgeSuite();
 void RunSettingsStoreSuite();
+void RunPropertyGridSuite();
