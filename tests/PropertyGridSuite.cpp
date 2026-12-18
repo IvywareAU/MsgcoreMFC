@@ -537,6 +537,42 @@ void RunPropertyGridSuite()
         TF_CHECK(r.pFont->FormatProperty().Find(_T("Verdana")) == 0);
     }
 
+    TF_CASE("property grid: a font's size is the same on monitors at 150 % and 125 %")
+    {
+        struct LayoutDpi
+        {
+            explicit LayoutDpi ( UINT uDpi ) : m_uWas ( CWnd_SetLayoutDpiOverride ( uDpi ) ) { }
+           ~LayoutDpi ( ) { CWnd_SetLayoutDpiOverride ( m_uWas ); }
+            UINT m_uWas;
+        };
+        GridHost             oHost;
+        CMFCPropertyGridCtrl oFrom, oTo;
+        TF_CHECK(MakeGrid(oFrom, oHost, 2120) && MakeGrid(oTo, oHost, 2121));
+        GridRows rFrom = FillGrid ( oFrom, false );
+        GridRows rTo   = FillGrid ( oTo,   true  );
+        LOGFONTW lf = GoodFont ( );
+        lf.lfHeight = -16;                                    // 1/96 inch, as a body carries it
+        lf.lfWidth  = 8;
+        P3PmsgItem oFont = Cell ( L"Font", P3PmsgData(&lf, (VBLsize)sizeof(lf)) );
+        oFont.r_Attr().DeclareItem ( L"color", P3PmsgData((INT32)-1), true );
+        P3PmsgItem oBody = BodyWith ( L"Look", oFont );
+        {
+          LayoutDpi o150 ( 144 );
+          TF_CHECK(CMFCPropertyGrid_Deserialise(oFrom, oBody) > 0);
+          TF_CHECK_EQ((int)rFrom.pFont->GetLogFont()->lfHeight, -24);
+          TF_CHECK_EQ((int)rFrom.pFont->GetLogFont()->lfWidth,  12);
+          oBody = Body ( );
+          TF_CHECK(CMFCPropertyGrid_Serialise(oFrom, oBody) > 0);
+        }
+        {
+          LayoutDpi o125 ( 120 );
+          TF_CHECK(CMFCPropertyGrid_Deserialise(oTo, oBody) > 0);
+          TF_CHECK_EQ((int)rTo.pFont->GetLogFont()->lfHeight, -20);
+          TF_CHECK_EQ((int)rTo.pFont->GetLogFont()->lfWidth,  10);
+          TF_CHECK(wcscmp(rTo.pFont->GetLogFont()->lfFaceName, L"Verdana") == 0);
+        }
+    }
+
     TF_CASE("property grid: a row of a class it does not know needs the handler")
     {
         GridHost             oHost;
