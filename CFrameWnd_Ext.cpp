@@ -333,6 +333,7 @@ namespace
 
         // NOTES: Sites first: a bar is moved within the one it is in
         CDockState oDockState;
+        std::map<int,CPoint> oFloatAt;           // first bar's ID -> where its window goes
         if ( oState.oScreen.cx > 0 )
         {
           CSize oScreen = oState.oScreen;
@@ -351,6 +352,12 @@ namespace
             pInfo->m_pointPos = oSite.oAt;
             oDockState.ScalePoint ( pInfo->m_pointPos );
             pInfo->m_pointPos = OnScreen ( pInfo->m_pointPos );
+            for ( const Place& oPlace : oSite.vPlaces )
+              if ( oPlace.nID != 0 && !oPlace.bWas )
+              {
+                oFloatAt[oPlace.nID] = pInfo->m_pointPos;
+                break;
+              }
           }
           pInfo->m_arrBarID.Add ( 0 );
           for ( const Place& oPlace : oSite.vPlaces )
@@ -404,6 +411,39 @@ namespace
           pBar->m_nMRUWidth = (UINT)oBar.nWidth;
         }
         oFrame.RecalcLayout ( );
+
+        // NOTES: SetDockState places a floating window by its border and
+        //        caption at the system DPI, and on a monitor at another
+        //        scale they are not that size: the window would land a few
+        //        pixels off, and further with each load. Where it is now is
+        //        measured as a save would, and the rest of the way made up
+        if ( oFloatAt.empty() )
+          return;
+        State oNow;
+        if ( !Capture ( oFrame, oNow ) )
+          return;
+        for ( const Site& oSite : oNow.vSites )
+        {
+          if ( oSite.nID != 0 )
+            continue;
+          for ( const Place& oPlace : oSite.vPlaces )
+          {
+            if ( oPlace.nID == 0 || oPlace.bWas )
+              continue;
+            const auto it = oFloatAt.find ( oPlace.nID );
+            CControlBar* pBar = oBars[oPlace.nID];
+            CWnd* pFloat = it != oFloatAt.end() && pBar ? pBar->GetParentFrame ( ) : nullptr;
+            const CSize oOff = it != oFloatAt.end() ? it->second - oSite.oAt : CSize ( );
+            if ( pFloat && pFloat != &oFrame && oOff != CSize ( ) )
+            {
+              CRect oRect;
+              pFloat->GetWindowRect ( oRect );
+              pFloat->SetWindowPos ( nullptr, oRect.left + oOff.cx, oRect.top + oOff.cy, 0, 0
+                                   , SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+            }
+            break;
+          }
+        }
     }
 
     bool

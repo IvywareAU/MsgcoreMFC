@@ -5446,7 +5446,22 @@ static void RealDpi_Cases()
           TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oFrame, oBody), 5);
           P3PmsgItem oAgain ( L"Bars", P3PmsgData() );
           TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrame, oAgain), 5);
-          TF_CHECK(BarLengths(oAgain) == BarLengths(oBody));
+          const std::vector<CString> vAgain = BarLengths ( oAgain ), vBody = BarLengths ( oBody );
+          TF_CHECK(vAgain == vBody);
+          for ( size_t i = 0; i < vAgain.size() && i < vBody.size(); i++ )
+            if ( vAgain[i] != vBody[i] )
+              wprintf ( L"      #%zu saved %s, read back and saved again %s\n", i, (LPCWSTR)vBody[i], (LPCWSTR)vAgain[i] );
+          // A floating window on a monitor at another scale than the system's
+          // stays where it is, however many times it is read: it used to move
+          // down and right by the difference in its border and caption
+          for ( int nRound = 0; nRound < 3; nRound++ )
+          {
+            P3PmsgItem oNext ( L"Bars", P3PmsgData() );
+            TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oFrame, oAgain), 5);
+            TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrame, oNext), 5);
+            TF_CHECK(BarLengths(oNext) == vBody);
+            oAgain = oNext;
+          }
         }
     }
 }
