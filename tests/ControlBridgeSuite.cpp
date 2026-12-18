@@ -1297,6 +1297,30 @@ static void ProgressPair_Cases()
         TF_CHECK(CProgressCtrl_Deserialise(oTo, oMarquee));
         TF_CHECK(ProgressSnapshot(oTo).bMarquee);
         TF_CHECK(ProgressSnapshot(oTo) == ProgressSnapshot(oFrom));
+
+        // The position a body gives is kept under a marquee and written back,
+        // though PBM_GETPOS answers 0 there (MsgcoreUiLayouts F6). The checks
+        // above compared 0 with 0 and passed before the fix
+        P3PmsgItem oKept ( L"Progress", P3PmsgData() );
+        oKept.r_Attr().DeclareItem ( L"Pos",     P3PmsgData((INT32)30), true );
+        oKept.r_Attr().DeclareItem ( L"Marquee", P3PmsgData((INT32)1),  true );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oKept));
+        TF_CHECK_EQ(CProgressCtrl_GetPos(oTo), 30);
+        P3PmsgItem oBack ( L"Progress", P3PmsgData() );
+        TF_CHECK(CProgressCtrl_Serialise(oTo, oBack));
+        int nPos = -1; bool bPresent = false;
+        TF_CHECK(CControl_ReadAttrInt(oBack, L"Pos", nPos, bPresent) && bPresent);
+        TF_CHECK_EQ(nPos, 30);
+        // At Lower, so the kept value is not mistaken for none
+        oKept.r_Attr().DeclareItem ( L"Pos", P3PmsgData((INT32)0), true );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oKept));
+        TF_CHECK_EQ(CProgressCtrl_GetPos(oTo), 0);
+        // And off again: the bar's own position
+        oKept.r_Attr().DeclareItem ( L"Pos",     P3PmsgData((INT32)40), true );
+        oKept.r_Attr().DeclareItem ( L"Marquee", P3PmsgData((INT32)0),  true );
+        TF_CHECK(CProgressCtrl_Deserialise(oTo, oKept));
+        TF_CHECK_EQ(CProgressCtrl_GetPos(oTo), 40);
+        TF_CHECK_EQ(oTo.GetPos(), 40);
     }
 
     TF_CASE("progress pair: idempotence (the same body twice gives the same state)")

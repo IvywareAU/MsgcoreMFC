@@ -40,6 +40,11 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.1.0.0: CProgressCtrl keeps the position a body gives while a marquee
+//  runs, and writes it back; it wrote 0, because PBM_GETPOS answers 0 under
+//  PBS_MARQUEE (MsgcoreUiLayouts F6, found by MsgcoreQt). New export
+//  CProgressCtrl_GetPos gives that position: a minor version.
+//
 //  4.0.2.0: A 32-bit build writes item data as UINT64, as a 64-bit build
 //  does and MsgcoreUiLayouts says (CControl_ItemData). It wrote UINT32, so
 //  the CComboBox, CComboBoxEx, CListBox, CListCtrl, CTabCtrl and CTreeCtrl
@@ -78,23 +83,23 @@
 //  links Msgcore but does not ship as it, and a shared number would force a
 //  lockstep release neither wants.
 #define MSGCOREMFC_VERSION_MAJOR  4
-#define MSGCOREMFC_VERSION_MINOR  0
-#define MSGCOREMFC_VERSION_PATCH  2
+#define MSGCOREMFC_VERSION_MINOR  1
+#define MSGCOREMFC_VERSION_PATCH  0
 #define MSGCOREMFC_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define MSGCOREMFC_VERSION_COMMAS 4,0,2,0
+#define MSGCOREMFC_VERSION_COMMAS 4,1,0,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "MSGCOREMFC_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define MSGCOREMFC_VERSION_STRING "4.0.2.0"
+#define MSGCOREMFC_VERSION_STRING "4.1.0.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04000200 is 4.0.2.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
-#define MSGCOREMFC_VERSION_HEX    0x04000200
+//  0x04010000 is 4.1.0.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
+#define MSGCOREMFC_VERSION_HEX    0x04010000
 
 //  Fixed identity strings shared by the resource.
 #define MSGCOREMFC_COMPANY_NAME   "Ivyware Pty Ltd, Khrustal & Mann"

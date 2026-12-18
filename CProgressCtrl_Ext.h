@@ -44,7 +44,10 @@
 //         paused rather than showing a normal bar in their place.
 //       : Marquee is the PBS_MARQUEE style, switched on and off with the
 //         animation; Windows has no way to ask whether a marquee is moving,
-//         so the style is the state.  Pos is kept while a marquee runs.
+//         so the style is the state.  Pos is kept while a marquee runs:
+//         PBM_GETPOS answers 0 then, so the pair keeps the body's position
+//         beside the bar, and CProgressCtrl_GetPos gives it (4.1.0; before,
+//         the writer gave 0, MsgcoreUiLayouts F6).
 //       : CProgressCtrl_Deserialise validates the whole body before touching
 //         the control and never writes to the body.  Both return TRUE, or
 //         FALSE for a body rejected (the control unchanged) or a control
@@ -54,3 +57,7 @@ MsgcoreMFC_EXT BOOL
 CProgressCtrl_Serialise   ( CProgressCtrl& oCProgress, P3PmsgItem& oItemProgress );
 MsgcoreMFC_EXT BOOL
 CProgressCtrl_Deserialise ( CProgressCtrl& oCProgress, const P3PmsgItem& oItemProgress );
+
+// The position the bar keeps, also while a marquee runs (where GetPos gives 0)
+MsgcoreMFC_EXT int
+CProgressCtrl_GetPos      ( CProgressCtrl& oCProgress );
