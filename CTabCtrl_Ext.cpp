@@ -184,7 +184,7 @@ CTabCtrl_Serialise ( CTabCtrl& oCTabCtrl, P3PmsgItem& oItemTabs )
       if ( oItemTabs.IsDescendant() )
         oItemTabs.r_Desc().Truncate ( );
       for ( const Tab& oTab : oState.vTabs )
-        oItemTabs.r_Desc() += CControl_TextItem ( oTab.strText, P3PmsgData(oTab.dwItemData) );
+        oItemTabs.r_Desc() += CControl_TextItem ( oTab.strText, CControl_ItemData(oTab.dwItemData) );
       oItemTabs.r_Attr().DeclareItem ( L"CurSel", P3PmsgData((INT32)oState.nCurSel), true );
       CControl_WriteLayoutVersion ( oItemTabs, CTabCtrl_LayoutVersion );
       return (int)oState.vTabs.size ( );

@@ -56,10 +56,20 @@ CControl_ReadInt ( const P3PmsgData& oData, int& nValue )
 }
 
 //
+//  Item data as a body holds it: UINT64, in a 32-bit build too
+//  (MsgcoreUiLayouts, "item data"). P3PmsgData(DWORD_PTR) alone gives UINT32
+//  there, so the canonical body differed between the two builds.
+inline P3PmsgData
+CControl_ItemData ( DWORD_PTR dwItemData )
+{
+    return P3PmsgData ( (UINT64)dwItemData );
+}
+
+//
 //  Reads an item-data cell as written from a DWORD_PTR
-//  NOTES: The writer stores a DWORD_PTR, which is UINT64 in a 64-bit build
-//         and a 32-bit integer in a 32-bit build, so a body written by
-//         either is accepted, as is any other integer type a peer chose.
+//  NOTES: The writer stores UINT64 in every build (CControl_ItemData), and
+//         any integer type a peer chose is accepted, so is a UINT32 that a
+//         32-bit MsgcoreMFC before 4.0.2 wrote.
 //         A NULL cell reads as 0.  A negative value, or 64-bit data that
 //         does not fit this build's DWORD_PTR, is refused.
 inline bool

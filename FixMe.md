@@ -14,7 +14,7 @@ layouts are done (2026-12-17), with an adapter for the status bar, and so is the
 pair. **Phase 3 is complete.** Phase 4 started: the settings store
 (4.0) is done (2026-12-17), and the `CMFCPropertyGridCtrl` pair (item 1) is
 written (2026-12-18).
-Version 4.0.1.0 (tag `v4.0.1`); 4.0.0.0 was released 2026-12-18 as tag `v4.0.0` (see Release).
+Version 4.0.2.0 (tag `v4.0.2`); 4.0.0.0 was released 2026-12-18 as tag `v4.0.0` (see Release).
 
 ## Why the order changed
 

@@ -547,7 +547,7 @@ CListCtrl_Serialise ( CListCtrl& oCListCtrl, P3PmsgItem& oItemList )
       P3PmsgItem oRows ( L"Rows", P3PmsgData() );
       for ( const CListCtrl_Row& oRow : oState.vRows )
       {
-        P3PmsgItem oItem = CControl_TextItem ( oRow.strText, P3PmsgData(oRow.dwItemData) );
+        P3PmsgItem oItem = CControl_TextItem ( oRow.strText, CControl_ItemData(oRow.dwItemData) );
         if ( oRow.bSelected )
           oItem.r_Attr().DeclareItem ( L"sel", P3PmsgData((INT32)1), true );
         for ( const CString& strSub : oRow.vSubItems )

@@ -97,7 +97,7 @@ CComboBox_Serialise ( CComboBox& oCComboBox, P3PmsgItem& oItemCombo )
       for ( int i = 0; i < oCComboBox.GetCount(); i++ )
       {
         oCComboBox.GetLBText ( i, strLBText );
-        oItemCombo.r_Desc() += CControl_TextItem ( strLBText, P3PmsgData(oCComboBox.GetItemData(i)) );
+        oItemCombo.r_Desc() += CControl_TextItem ( strLBText, CControl_ItemData(oCComboBox.GetItemData(i)) );
       }
       // Current selection, and layout version
       // NOTES: Declared with update, so serialising into the same item again
@@ -384,7 +384,7 @@ CComboBoxEx_Serialise ( CComboBoxEx& oCComboBoxEx, P3PmsgItem& oItemCombo )
         oItemCombo.r_Desc().Truncate ( );
       for ( const ExEntry& oEntry : oState.vEntries )
       {
-        P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, P3PmsgData(oEntry.dwItemData) );
+        P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, CControl_ItemData(oEntry.dwItemData) );
         if ( oEntry.nImage != -1 )
           oItem.r_Attr().DeclareItem ( L"img",  P3PmsgData((INT32)oEntry.nImage),    true );
         if ( oEntry.nSelected != oEntry.nImage )

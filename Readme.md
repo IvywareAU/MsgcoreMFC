@@ -6,7 +6,7 @@ state in and out of a Msgcore store.**
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Language](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](#requirements)
 [![Windows](https://img.shields.io/badge/Windows-MFC%20extension%20DLL-0078D6.svg)](#requirements)
-[![Version](https://img.shields.io/badge/version-4.0.1.0-6f42c1.svg)](#versioning)
+[![Version](https://img.shields.io/badge/version-4.0.2.0-6f42c1.svg)](#versioning)
 [![Since](https://img.shields.io/badge/since-2001-6f42c1.svg)](#msgcoremfc)
 
 MFC has no memory. A `CListCtrl` knows its column widths until the window closes, a `CFont` knows
@@ -32,7 +32,7 @@ CListCtrl_DeserialiseHeader ( m_oListCtrl, mgr.r_Desc()[L"columns"] );
 
 All four configurations build clean — zero errors and **zero warnings** from this project at `/W4`,
 under one C++ standard. The unit suites run green: 149 cases, 1827 checks. Version identity is
-4.0.1.0 and comes from a single header.
+4.0.2.0 and comes from a single header.
 
 The window-bound surface — anything taking a live control — can now be tested: `ControlBridgeSuite`
 creates real controls as children of a hidden window, with nothing shown on screen. The
@@ -219,7 +219,7 @@ passed.
 
 ## Versioning
 
-`MsgcoreMFC_version.h` is the single source of version identity, at **4.0.1.0**. The resource
+`MsgcoreMFC_version.h` is the single source of version identity, at **4.0.2.0**. The resource
 script reads `FILEVERSION`, `PRODUCTVERSION` and both version strings from it, and `MsgcoreMFC.h`
 exposes the macros to consumers:
 

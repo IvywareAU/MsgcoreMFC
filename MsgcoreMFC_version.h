@@ -40,6 +40,12 @@
 //  Component version. MAJOR.MINOR.PATCH is the released identity; BUILD is
 //  reserved for a CI build counter and is 0 for a hand-built binary.
 //
+//  4.0.2.0: A 32-bit build writes item data as UINT64, as a 64-bit build
+//  does and MsgcoreUiLayouts says (CControl_ItemData). It wrote UINT32, so
+//  the CComboBox, CComboBoxEx, CListBox, CListCtrl, CTabCtrl and CTreeCtrl
+//  pairs gave a body other than the 64-bit one; both were always read.
+//  Found by reading the MsgcoreUiLayouts corpus with a 32-bit build.
+//
 //  4.0.1.0: Builds from a side-by-side clone of Msgcore and MsgcoreMFC, the
 //  published build-from-source route; 4.0.0.0 failed there with LNK1104 on
 //  Msgcore.lib, which Msgcore staged in its own lib\.  No source or export
@@ -71,22 +77,22 @@
 //  lockstep release neither wants.
 #define MSGCOREMFC_VERSION_MAJOR  4
 #define MSGCOREMFC_VERSION_MINOR  0
-#define MSGCOREMFC_VERSION_PATCH  1
+#define MSGCOREMFC_VERSION_PATCH  2
 #define MSGCOREMFC_VERSION_BUILD  0
 
 //  Comma form, for the FILEVERSION / PRODUCTVERSION resource statements,
 //  which take four comma-separated words and cannot take a macro expression.
-#define MSGCOREMFC_VERSION_COMMAS 4,0,1,0
+#define MSGCOREMFC_VERSION_COMMAS 4,0,2,0
 
 //  String form. Kept spelled out rather than stringised from the parts above:
 //  rc.exe's preprocessor has no reliable ## / # operator support, and a
 //  VERSIONINFO string that silently expands to "MSGCOREMFC_VERSION_MAJOR.0.0"
 //  would ship without anyone noticing.
-#define MSGCOREMFC_VERSION_STRING "4.0.1.0"
+#define MSGCOREMFC_VERSION_STRING "4.0.2.0"
 
 //  Packed form, for a consumer that wants to compare rather than display.
-//  0x04000100 is 4.0.1.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
-#define MSGCOREMFC_VERSION_HEX    0x04000100
+//  0x04000200 is 4.0.2.0; the byte order is MAJOR, MINOR, PATCH, BUILD.
+#define MSGCOREMFC_VERSION_HEX    0x04000200
 
 //  Fixed identity strings shared by the resource.
 #define MSGCOREMFC_COMPANY_NAME   "Ivyware Pty Ltd, Khrustal & Mann"

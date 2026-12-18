@@ -219,7 +219,7 @@ CListBox_Serialise ( CListBox& oCListBox, P3PmsgItem& oItemList )
       for ( size_t i = 0; i < oState.vEntries.size(); i++ )
       {
         const Entry& oEntry = oState.vEntries[i];
-        P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, P3PmsgData(oEntry.dwItemData) );
+        P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, CControl_ItemData(oEntry.dwItemData) );
         if ( oEntry.bSelected && oTraits.bMultiple )
           oItem.r_Attr().DeclareItem ( L"sel", P3PmsgData((INT32)1), true );
         else if ( oEntry.bSelected )

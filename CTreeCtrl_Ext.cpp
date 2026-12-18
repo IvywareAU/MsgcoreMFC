@@ -518,7 +518,7 @@ namespace
         while ( nIndex < oState.vEntries.size() && oState.vEntries[nIndex].nDepth == nDepth )
         {
           const TreeEntry& oEntry = oState.vEntries[nIndex];
-          P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, P3PmsgData(oEntry.dwItemData) );
+          P3PmsgItem oItem = CControl_TextItem ( oEntry.strText, CControl_ItemData(oEntry.dwItemData) );
           if ( oEntry.bExpanded )
             oItem.r_Attr().DeclareItem ( L"exp",  P3PmsgData((INT32)1), true );
           if ( (int)nIndex == oState.nSelected )
