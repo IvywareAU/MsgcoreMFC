@@ -257,9 +257,21 @@ namespace
         strRtf.swap ( oOut.strData );
         return true;
     }
+    //
+    //  Replaces the control's content with a stream
+    //  NOTES: The whole text is set to the control's default character format
+    //         first.  Otherwise what comes in starts with the format of the
+    //         text it replaces: RTF that names no font and has no \plain, and
+    //         plain text, would take on that text's bold, colour or size, and
+    //         the same body applied twice would not give the same state
+    //         (MsgcoreUiLayouts CONFORMANCE.md F1)
     bool
     WriteStream ( HWND hCtrl, int nFormat, std::string_view strData )
     {
+        CHARFORMAT2W oFormat = { };
+        oFormat.cbSize       = sizeof(oFormat);
+        ::SendMessage ( hCtrl, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&oFormat );
+        ::SendMessage ( hCtrl, EM_SETCHARFORMAT, SCF_ALL,     (LPARAM)&oFormat );
         EDITSTREAM oStream = { (DWORD_PTR)&strData, 0, &StreamIn };
         ::SendMessage ( hCtrl, EM_STREAMIN, (WPARAM)nFormat, (LPARAM)&oStream );
         return oStream.dwError == 0 && strData.empty ( );

@@ -3258,6 +3258,74 @@ static void RichPair_Cases()
         TF_CHECK(RichRtf(oTo).find("\\field") == std::string::npos);
     }
 
+    TF_CASE("rich edit pair: RTF with no font and no \\plain does not take on the old text's format (F1)")
+    {
+        ControlHost   oHost;
+        CRichEditCtrl oTo;
+        TF_CHECK(MakeRich(oTo, oHost, 2402));
+        auto fFormat = [&] ( int nFirst, int nLast )
+        {
+            CHARRANGE   oWas;
+            CHARFORMAT2 cf = { };
+            cf.cbSize = sizeof(cf);
+            oTo.GetSel ( oWas );
+            oTo.SetSel ( nFirst, nLast );
+            oTo.GetSelectionCharFormat ( cf );
+            oTo.SetSel ( oWas );
+            CString str;
+            str.Format ( _T("%s/%ld/%06lX/%lX"), cf.szFaceName, cf.yHeight, (ULONG)cf.crTextColor
+                       , cf.dwEffects & ( CFE_BOLD | CFE_ITALIC | CFE_UNDERLINE | CFE_AUTOCOLOR ) );
+            return str;
+        };
+        const P3PmsgItem oBody = RichBody ( L"bold not", "{\\rtf1\\ansi {\\b bold} not}" );
+
+        // The corpus case: the same body twice is the same as once
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, TRUE), 8);
+        const CString strOnce = fFormat ( 5, 8 );
+        TF_CHECK_EQ(RichEffects(oTo, 0, 4), (DWORD)CFE_BOLD);
+        TF_CHECK_EQ(RichEffects(oTo, 5, 8), 0ul);
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, TRUE), 8);
+        TF_CHECK_EQ(RichEffects(oTo, 5, 8), 0ul);
+        TF_CHECK(fFormat ( 5, 8 ) == strOnce);
+
+        // Over text of another face, size and colour, all bold: none of it stays
+        oTo.SetWindowText ( _T("old old old") );
+        RichFormat ( oTo, 0, -1, CFE_BOLD | CFE_UNDERLINE );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, TRUE), 8);
+        TF_CHECK(fFormat ( 5, 8 ) == strOnce);
+        TF_CHECK_EQ(RichEffects(oTo, 0, 4), (DWORD)CFE_BOLD);
+        // And plain text likewise
+        oTo.SetWindowText ( _T("old old old") );
+        RichFormat ( oTo, 0, -1, CFE_BOLD | CFE_UNDERLINE );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, FALSE), 8);
+        TF_CHECK(fFormat ( 0, 8 ) == strOnce);
+
+        // A paragraph's alignment does not stay either
+        oTo.SetWindowText ( _T("centred") );
+        PARAFORMAT2 pf = { };
+        pf.cbSize     = sizeof(pf);
+        pf.dwMask     = PFM_ALIGNMENT;
+        pf.wAlignment = PFA_CENTER;
+        oTo.SetSel ( 0, -1 );
+        oTo.SetParaFormat ( pf );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, TRUE), 8);
+        oTo.SetSel ( 6, 6 );
+        oTo.GetParaFormat ( pf );
+        TF_CHECK_EQ((int)pf.wAlignment, (int)PFA_LEFT);
+
+        // The program's own default is what the body starts from
+        CHARFORMAT2 cf = { };
+        cf.cbSize    = sizeof(cf);
+        cf.dwMask    = CFM_ITALIC;
+        cf.dwEffects = CFE_ITALIC;
+        TF_CHECK(oTo.SetDefaultCharFormat ( cf ));
+        oTo.SetWindowText ( _T("old") );
+        RichFormat ( oTo, 0, -1, CFE_BOLD );
+        TF_CHECK_EQ(CRichEditCtrl_Deserialise(oTo, oBody, TRUE), 8);
+        TF_CHECK_EQ(RichEffects(oTo, 5, 8), (DWORD)CFE_ITALIC);
+        TF_CHECK_EQ(RichEffects(oTo, 0, 4), (DWORD)( CFE_BOLD | CFE_ITALIC ));
+    }
+
     TF_CASE("rich edit pair: hostile and broken formatting is refused, the control untouched")
     {
         ControlHost   oHost;
