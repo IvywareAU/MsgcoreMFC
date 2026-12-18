@@ -5169,6 +5169,221 @@ static void LayoutUnits_Cases()
 }
 
 // ---------------------------------------------------------------------------
+// Layout units on real displays: no override, the window's own DPI
+// NOTES: Needs a monitor that is not at 100 %, and for the mixed case two at
+//        different scales.  On a machine without them each case says SKIPPED
+// ---------------------------------------------------------------------------
+
+struct MonitorDpi { CRect oRect; UINT uDpi; };
+
+// NOTES: The suite is built for Windows 8.1, so the Windows 10 functions are
+//        looked up
+using DpiContext = HANDLE;
+static const DpiContext DpiUnaware      = (DpiContext)-1;
+static const DpiContext DpiPerMonitorV2 = (DpiContext)-4;
+static DpiContext SetThreadDpi ( DpiContext h )
+{
+    using Fn = DpiContext (WINAPI*) ( DpiContext );
+    static const Fn pfn = (Fn)::GetProcAddress ( ::GetModuleHandleW ( L"user32.dll" ), "SetThreadDpiAwarenessContext" );
+    return pfn ? pfn ( h ) : nullptr;
+}
+static UINT WindowDpi ( HWND hWnd )
+{
+    using Fn = UINT (WINAPI*) ( HWND );
+    static const Fn pfn = (Fn)::GetProcAddress ( ::GetModuleHandleW ( L"user32.dll" ), "GetDpiForWindow" );
+    return pfn ? pfn ( hWnd ) : 0;
+}
+
+static BOOL CALLBACK AddMonitor ( HMONITOR hMon, HDC, LPRECT, LPARAM lParam )
+{
+    MONITORINFO oInfo = { };
+    oInfo.cbSize = sizeof(oInfo);
+    ::GetMonitorInfo ( hMon, &oInfo );
+    UINT uX = 0, uY = 0;
+    using Fn = HRESULT (WINAPI*) ( HMONITOR, int, UINT*, UINT* );
+    static const Fn pfn = (Fn)::GetProcAddress ( ::LoadLibraryW ( L"shcore.dll" ), "GetDpiForMonitor" );
+    if ( pfn )
+      pfn ( hMon, 0 /*MDT_EFFECTIVE_DPI*/, &uX, &uY );
+    ((std::vector<MonitorDpi>*)lParam)->push_back ( { CRect(oInfo.rcWork), uX } );
+    return TRUE;
+}
+
+// Every monitor and its DPI, as a per-monitor aware thread sees them
+static std::vector<MonitorDpi> Monitors ( )
+{
+    std::vector<MonitorDpi> v;
+    ::EnumDisplayMonitors ( nullptr, nullptr, AddMonitor, (LPARAM)&v );
+    return v;
+}
+
+// The thread is per-monitor aware (v2) for as long as this lives, so that
+// windows it creates have their monitor's DPI and are not scaled by Windows
+class PerMonitorAware
+{
+public:
+    PerMonitorAware ( )  : m_hWas ( SetThreadDpi ( DpiPerMonitorV2 ) ) { }
+   ~PerMonitorAware ( ) { if ( m_hWas ) SetThreadDpi ( m_hWas ); }
+private:
+    DpiContext m_hWas;
+};
+
+// A hidden top-level window on a given monitor
+class PlacedHost
+{
+public:
+    explicit PlacedHost ( const CRect& oMonitor )
+    {
+        m_oWnd.CreateEx ( 0, AfxRegisterWndClass ( 0 ), _T("ControlBridgeSuite"), WS_POPUP | WS_CLIPCHILDREN
+                        , CRect ( oMonitor.TopLeft() + CPoint(40, 40), CSize(600, 300) ), nullptr, 0 );
+    }
+   ~PlacedHost ( ) { if ( m_oWnd.GetSafeHwnd() ) m_oWnd.DestroyWindow ( ); }
+    CWnd* Parent ( ) { return &m_oWnd; }
+private:
+    CWnd m_oWnd;
+};
+
+static void RealDpi_Cases()
+{
+    PerMonitorAware oAware;
+    const std::vector<MonitorDpi> vMonitors = Monitors ( );
+    const MonitorDpi *pScaled = nullptr, *pPlain = nullptr;
+    for ( const MonitorDpi& o : vMonitors )
+    {
+      if ( o.uDpi != 96 && !pScaled ) pScaled = &o;
+      if ( o.uDpi == 96 && !pPlain )  pPlain  = &o;
+    }
+    const MonitorDpi *pOther = nullptr;             // any other scale than pScaled's
+    for ( const MonitorDpi& o : vMonitors )
+      if ( pScaled && o.uDpi != pScaled->uDpi && !pOther ) pOther = &o;
+    for ( const MonitorDpi& o : vMonitors )
+      wprintf ( L"      monitor %d,%d %dx%d at %u DPI\n", o.oRect.left, o.oRect.top, o.oRect.Width(), o.oRect.Height(), o.uDpi );
+
+    TF_CASE("real DPI: a window on a scaled monitor writes 1/96 inch, with no override")
+    {
+        if ( !pScaled )
+          wprintf ( L"      SKIPPED: every monitor is at 96 DPI (100 %%)\n" );
+        else
+        {
+          const UINT  uDpi = pScaled->uDpi;
+          PlacedHost  oHost ( pScaled->oRect );
+          CHeaderCtrl oFrom, oTo;
+          TF_CHECK(MakeHeader(oFrom, oHost.Parent(), 1971, { 150, 75, 101 }) &&
+                   MakeHeader(oTo,   oHost.Parent(), 1972, { 20, 20, 20 }));
+          TF_CHECK_EQ(WindowDpi ( oHost.Parent()->GetSafeHwnd() ), uDpi);
+          TF_CHECK_EQ(WindowDpi ( oFrom.GetSafeHwnd() ), uDpi);
+          TF_CHECK_EQ(CWnd_LayoutDpi ( oFrom.GetSafeHwnd() ), uDpi);
+          P3PmsgItem oBody ( L"Header", P3PmsgData() );
+          TF_CHECK(CHeaderCtrl_Serialise(oFrom, oBody));
+          TF_CHECK(BlobInts(oBody) == (std::vector<int>{ 3, ::MulDiv ( 150, 96, uDpi ), ::MulDiv ( 75, 96, uDpi )
+                                                          , ::MulDiv ( 101, 96, uDpi ) }));
+          TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+          for ( int i = 0; i < 3; i++ )
+            TF_CHECK(abs ( HeaderWidth(oTo, i) - HeaderWidth(oFrom, i) ) <= 1);
+
+          CStatusBarCtrl oBar;
+          TF_CHECK(oBar.Create ( WS_CHILD | CCS_BOTTOM, CRect(0, 0, 600, 20), oHost.Parent(), 1973 ) != FALSE);
+          int aEdges[3] = { 150, 300, -1 };
+          oBar.SetParts ( 3, aEdges );
+          P3PmsgItem oParts ( L"Bar", P3PmsgData() );
+          TF_CHECK_EQ(CStatusBarCtrl_Serialise(oBar, oParts), 3);
+          TF_CHECK_EQ(ChildInt(oParts, 0), ::MulDiv ( 150, 96, uDpi ));
+          TF_CHECK_EQ(ChildInt(oParts, 2), -1);
+        }
+    }
+
+    TF_CASE("real DPI: a program that is not DPI aware is at 96 on a scaled monitor too")
+    {
+        if ( !pScaled )
+          wprintf ( L"      SKIPPED: every monitor is at 96 DPI (100 %%)\n" );
+        else
+        {
+          const DpiContext hWas = SetThreadDpi ( DpiUnaware );
+          {
+            PlacedHost  oHost ( pScaled->oRect );
+            CHeaderCtrl oFrom;
+            TF_CHECK(MakeHeader(oFrom, oHost.Parent(), 1974, { 150 }));
+            TF_CHECK_EQ(CWnd_LayoutDpi ( oFrom.GetSafeHwnd() ), (UINT)96);
+            P3PmsgItem oBody ( L"Header", P3PmsgData() );
+            TF_CHECK(CHeaderCtrl_Serialise(oFrom, oBody));
+            TF_CHECK(BlobInts(oBody) == (std::vector<int>{ 1, 150 }));
+          }
+          SetThreadDpi ( hWas );
+        }
+    }
+
+    TF_CASE("real DPI: saved on one monitor, read on one at another scale")
+    {
+        if ( !pScaled || !pOther )
+          wprintf ( L"      SKIPPED: needs two monitors at different scales\n" );
+        else
+        {
+          const UINT  uFrom = pOther->uDpi, uTo = pScaled->uDpi;
+          PlacedHost  oHostFrom ( pOther->oRect ), oHostTo ( pScaled->oRect );
+          CHeaderCtrl oFrom, oTo;
+          TF_CHECK(MakeHeader(oFrom, oHostFrom.Parent(), 1975, { 100, 60, 33 }) &&
+                   MakeHeader(oTo,   oHostTo.Parent(),   1976, { 20, 20, 20 }));
+          TF_CHECK_EQ(CWnd_LayoutDpi ( oFrom.GetSafeHwnd() ), uFrom);
+          TF_CHECK_EQ(CWnd_LayoutDpi ( oTo.GetSafeHwnd() ),   uTo);
+          P3PmsgItem oBody ( L"Header", P3PmsgData() );
+          TF_CHECK(CHeaderCtrl_Serialise(oFrom, oBody));
+          TF_CHECK(CHeaderCtrl_Deserialise(oTo, oBody));
+          // The same size in inches: each width scaled by uTo / uFrom
+          for ( int i = 0; i < 3; i++ )
+          {
+            const int nWant = ::MulDiv ( ::MulDiv ( HeaderWidth(oFrom, i), 96, uFrom ), uTo, 96 );
+            TF_CHECK_EQ(HeaderWidth(oTo, i), nWant);
+          }
+          wprintf ( L"      %u -> %u DPI: widths %d,%d,%d became %d,%d,%d\n", uFrom, uTo
+                  , HeaderWidth(oFrom, 0), HeaderWidth(oFrom, 1), HeaderWidth(oFrom, 2)
+                  , HeaderWidth(oTo, 0),   HeaderWidth(oTo, 1),   HeaderWidth(oTo, 2) );
+
+          // A list's columns, and back again
+          CListCtrl oList1, oList2;
+          TF_CHECK(oList1.Create ( WS_CHILD | LVS_REPORT, CRect(0, 0, 400, 200), oHostFrom.Parent(), 1977 ) &&
+                   oList2.Create ( WS_CHILD | LVS_REPORT, CRect(0, 0, 400, 200), oHostTo.Parent(),   1978 ));
+          oList1.InsertColumn ( 0, _T("Name"), LVCFMT_LEFT, 120 );
+          P3PmsgItem oList ( L"List", P3PmsgData() );
+          TF_CHECK_EQ(CListCtrl_Serialise(oList1, oList), 0);
+          TF_CHECK_EQ(CListCtrl_Deserialise(oList2, oList), 0);
+          TF_CHECK_EQ(oList2.GetColumnWidth(0), ::MulDiv ( ::MulDiv ( 120, 96, uFrom ), uTo, 96 ));
+          TF_CHECK_EQ(CListCtrl_Serialise(oList2, oList), 0);
+          TF_CHECK_EQ(CListCtrl_Deserialise(oList1, oList), 0);
+          TF_CHECK(abs ( oList1.GetColumnWidth(0) - 120 ) <= 1);
+        }
+    }
+
+    TF_CASE("real DPI: a frame's bar state on a scaled monitor")
+    {
+        if ( !pScaled )
+          wprintf ( L"      SKIPPED: every monitor is at 96 DPI (100 %%)\n" );
+        else
+        {
+          const UINT uDpi = pScaled->uDpi;
+          BarHost oFrame;
+          TF_CHECK(oFrame->Make());
+          oFrame->MoveWindow ( CRect ( pScaled->oRect.TopLeft() + CPoint(50, 50), CSize(700, 450) ), FALSE );
+          oFrame->DockAll ( );
+          oFrame->DockControlBar  ( &oFrame->m_aTools[0], AFX_IDW_DOCKBAR_LEFT );
+          oFrame->FloatControlBar ( &oFrame->m_aTools[1], pScaled->oRect.TopLeft() + CPoint(300, 240) );
+          oFrame->RecalcLayout ( );
+          TF_CHECK_EQ(CWnd_LayoutDpi ( oFrame->GetSafeHwnd() ), uDpi);
+          P3PmsgItem oDevice ( L"Bars", P3PmsgData() ), oBody ( L"Bars", P3PmsgData() );
+          {
+            LayoutDpi oRaw ( 96 );                    // what the frame has, unconverted
+            TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrame, oDevice), 5);
+          }
+          TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrame, oBody), 5);
+          TF_CHECK(BarLengths(oBody) == AtDpi(BarLengths(oDevice), uDpi));
+          const CString strBefore = Joined ( BarSnapshot ( *oFrame ) );
+          TF_CHECK_EQ(CFrameWnd_DeserialiseBarState(*oFrame, oBody), 5);
+          P3PmsgItem oAgain ( L"Bars", P3PmsgData() );
+          TF_CHECK_EQ(CFrameWnd_SerialiseBarState(*oFrame, oAgain), 5);
+          TF_CHECK(BarLengths(oAgain) == BarLengths(oBody));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 void RunControlBridgeSuite()
 {
     Harness_Cases();
@@ -5195,4 +5410,5 @@ void RunControlBridgeSuite()
     BandLayout_Cases();
     BarState_Cases();
     LayoutUnits_Cases();
+    RealDpi_Cases();
 }
